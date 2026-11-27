@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<meta name="description" content="Personal fitness, food, and alcohol tracker">
+<title>Fit Journey</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="main"></main>
+<nav>
+  <button data-a="tab" data-v="today"><span>◉</span>Today</button>
+  <button data-a="tab" data-v="workout"><span>💪</span>Workout</button>
+  <button data-a="tab" data-v="food"><span>🍽</span>Food</button>
+  <button data-a="tab" data-v="recipes"><span>🔥</span>Recipes</button>
+  <button data-a="tab" data-v="calendar"><span>📅</span>Calendar</button>
+</nav>
+<div id="modal"></div>
+<div id="toast"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

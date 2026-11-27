@@ -1,0 +1,701 @@
+// Fit Journey - main app
+(function () {
+  "use strict";
+  const KEY = "fitjourney_v1";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  // ---------- dates ----------
+  const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const today = () => iso(new Date());
+  const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+  const fmtDate = (s) => parse(s).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  // ---------- storage ----------
+  function defaults() {
+    return {
+      v: 1,
+      settings: { calGoal: 2100, proteinGoal: 160, startDate: today(), alcoholCounts: true, lastBackup: null },
+      days: {}, weights: [], customFoods: [], customDrinks: [],
+    };
+  }
+  let DB;
+  function load() {
+    try { DB = JSON.parse(localStorage.getItem(KEY)); } catch (e) { DB = null; }
+    if (!DB || !DB.settings) DB = defaults();
+    const d = defaults();
+    DB.settings = Object.assign(d.settings, DB.settings);
+    ["weights", "customFoods", "customDrinks"].forEach((k) => { if (!Array.isArray(DB[k])) DB[k] = []; });
+    if (!DB.days) DB.days = {};
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(DB)); }
+    catch (e) { alert("Could not save data: " + e.message); }
+  }
+  const day = (date) => (DB.days[date] = DB.days[date] || {});
+  const peekDay = (date) => DB.days[date] || {};
+
+  // ---------- UI state ----------
+  const S = { tab: "today", date: today(), calMode: "exercise", calYear: new Date().getFullYear(), recipeFilter: "All", recipeQ: "" };
+
+  // ---------- totals ----------
+  function foodCal(d) { return (d.food || []).reduce((a, f) => a + f.cal, 0); }
+  function drinkCal(d) { return (d.drinks || []).reduce((a, f) => a + f.cal, 0); }
+  function drinkCount(d) { return (d.drinks || []).reduce((a, f) => a + f.qty, 0); }
+  function totalCal(d) { return foodCal(d) + (DB.settings.alcoholCounts ? drinkCal(d) : 0); }
+  function protein(d) { return (d.food || []).reduce((a, f) => a + (f.p || 0), 0); }
+
+  // ---------- workout planning ----------
+  const CAT = { strengthA: "strength", strengthB: "strength", walk: "cardio", yoga: "yoga" };
+  const TYPE_LABEL = { strengthA: "Strength A: Lower body + Pull", strengthB: "Strength B: Full body", walk: "Incline Walk + Heel Care", yoga: "Yoga", rest: "Rest Day" };
+  const TYPE_SHORT = { strengthA: "Strength A", strengthB: "Strength B", walk: "Walk", yoga: "Yoga", rest: "Rest" };
+
+  function weekStart(date) { const d = parse(date); const dow = (d.getDay() + 6) % 7; return addDays(date, -dow); }
+
+  function suggestType(date) {
+    const ws = weekStart(date);
+    const done = { strength: 0, cardio: 0, yoga: 0 };
+    let restTaken = false;
+    for (let x = ws; x < date; x = addDays(x, 1)) {
+      const d = peekDay(x);
+      if (d.rest) restTaken = true;
+      if (d.workout && d.workout.done) done[CAT[d.workout.type]]++;
+    }
+    const need = { strength: Math.max(0, 2 - done.strength), cardio: Math.max(0, 2 - done.cardio), yoga: Math.max(0, 2 - done.yoga) };
+    const nonRest = need.strength + need.cardio + need.yoga;
+    const daysLeft = 7 - daysBetween(ws, date);
+    let consec = 0, y = addDays(date, -1);
+    while (peekDay(y).workout && peekDay(y).workout.done && consec < 7) { consec++; y = addDays(y, -1); }
+    const yd = peekDay(addDays(date, -1));
+    const yCat = yd.workout && yd.workout.done ? CAT[yd.workout.type] : null;
+
+    if (nonRest === 0) return restTaken ? "walk" : "rest";
+    if (!restTaken && daysLeft > nonRest && consec >= 3) return "rest";
+    let cands = Object.keys(need).filter((k) => need[k] > 0);
+    if (cands.length > 1 && yCat) cands = cands.filter((k) => k !== yCat);
+    const order = { strength: 3, cardio: 2, yoga: 1 };
+    cands.sort((a, b) => need[b] - need[a] || order[b] - order[a]);
+    const pick = cands[0];
+    if (pick === "strength") return done.strength % 2 === 0 ? "strengthA" : "strengthB";
+    return pick === "cardio" ? "walk" : "yoga";
+  }
+
+  function effectiveType(date) {
+    const d = peekDay(date);
+    if (d.rest) return "rest";
+    if (d.workout && d.workout.type) return d.workout.type;
+    if (d.viewRest) return "rest";
+    return suggestType(date);
+  }
+
+  function rng(seedStr) {
+    let h = 1779033703 ^ seedStr.length;
+    for (let i = 0; i < seedStr.length; i++) { h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    let a = h >>> 0;
+    return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+
+  function buildPlan(date) {
+    const d = peekDay(date);
+    const w = d.workout || {};
+    const type = effectiveType(date);
+    const heelSore = !!w.heelSore;
+    const week = Math.max(0, Math.floor(daysBetween(DB.settings.startDate, date) / 7));
+    const R = rng(date + "|" + type + "|" + (w.shuffle || 0) + "|" + heelSore);
+    const used = new Set();
+    const pick = (pool) => {
+      let opts = pool.filter((id) => !used.has(id) && EX[id] && !(heelSore && EX[id].heel >= 1) && EX[id].heel < 2);
+      if (!opts.length) opts = pool.filter((id) => !used.has(id) && !(heelSore && EX[id].heel >= 1));
+      if (!opts.length) opts = pool.filter((id) => !used.has(id));
+      if (!opts.length) opts = pool;
+      const id = opts[Math.floor(R() * opts.length)];
+      used.add(id);
+      return id;
+    };
+    const pickLunge = (pool) => { // allow heel-2 moves only when heel is fine
+      const opts = pool.filter((id) => !used.has(id));
+      const id = opts[Math.floor(R() * opts.length)]; used.add(id); return id;
+    };
+    const sets = week < 2 ? 2 : 3;
+    const it = (id, rx) => ({ id, rx });
+    const blocks = [];
+    let title = TYPE_LABEL[type], note = "";
+
+    const warmPool = ["catcow", "wallslide", "bridgewarm", "hipcircle", "openbook", "legswing"];
+    const coolPool = ["doorway", "crossbody", "figure4", "childs", "hamstretch"];
+    const heelPool = ["plantar", "anklealpha", "footroll", "toecurl", "soleus", "calfstretch"];
+    const corePool = ["deadbug", "birddog", "plank", "sideplank", "revcrunch", "bridgemarch", "russian"];
+    const timeRx = (id, reps) => (["plank", "sideplank", "wallsit"].includes(id) ? sets + " x " + (20 + Math.min(week, 4) * 5) + " sec" : sets + " x " + reps);
+
+    if (type === "strengthA" || type === "strengthB") {
+      blocks.push({ name: "Warm-up (4 min)", items: [it(pick(warmPool), "60 sec"), it(pick(warmPool), "60 sec"), it(pick(warmPool), "60 sec")] });
+      const main = [];
+      if (type === "strengthA") {
+        const sq = heelSore ? pick(["wbridge", "sideleg", "clamshell"]) : pick(["goblet", "boxsquat", "wallsit", "tempogoblet"]);
+        main.push(it(sq, timeRx(sq, "10-12")));
+        const hi = pick(["rdl", "hipthrust", "slbridge", "wbridge"]); main.push(it(hi, sets + " x " + (hi === "slbridge" ? "8-10 each" : "10-12")));
+        const pu = pick(["row", "pronerow"]); main.push(it(pu, sets + " x " + (pu === "row" ? "10-12 each" : "12")));
+        const ub = pick(["reardelt", "ytw", "extrot", "shrug"]); main.push(it(ub, sets + " x " + (ub === "extrot" ? "12 each" : "12-15")));
+        const hp = pick(["clamshell", "sideleg"]); main.push(it(hp, sets + " x 12-15 each"));
+        const co = pick(corePool); main.push(it(co, timeRx(co, co === "birddog" || co === "deadbug" ? "8 each side" : "10-12")));
+      } else {
+        let lg;
+        if (heelSore) lg = pick(["hipthrust", "wbridge", "slbridge"]);
+        else lg = R() < 0.5 ? pickLunge(["splitsquat", "stepup", "reverselunge"]) : pick(["goblet", "boxsquat", "tempogoblet"]);
+        main.push(it(lg, timeRx(lg, EX[lg].heel === 2 ? "8 each leg" : "10-12")));
+        const ps = pick(["inclinepush", "floorpress", "benchpress"]);
+        main.push(it(ps, ps === "inclinepush" ? "2 x 6-8 (cap: 8)" : "2 x 10 each arm"));
+        const pu = pick(["row", "pronerow"]); main.push(it(pu, sets + " x " + (pu === "row" ? "10-12 each" : "12")));
+        const ub = pick(["reardelt", "ytw", "extrot", "lateral"]); main.push(it(ub, sets + " x 12-15"));
+        const ar = pick(["hammer", "kickback"]); main.push(it(ar, sets + " x 12"));
+        const c1 = pick(corePool); main.push(it(c1, timeRx(c1, "10 each side")));
+        const c2 = pick(corePool); main.push(it(c2, timeRx(c2, "10-12")));
+        note = "Push work is capped at 2 sets to protect your shoulders. Pulling volume is higher on purpose.";
+      }
+      blocks.push({ name: "Main (" + sets + " rounds, rest 45-60 sec between sets)", items: main });
+      blocks.push({ name: "Cool-down (4 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(coolPool), "30 sec each side")] });
+      if (week < 2) note = (note ? note + " " : "") + "First two weeks: 2 sets per exercise. It moves to 3 sets in week 3.";
+    } else if (type === "walk" && !heelSore) {
+      const incline = Math.min(3 + week, 8);
+      const mainMin = Math.min(12 + week * 2, 18);
+      const styles = [
+        { n: "Steady climb", d: mainMin + " min at " + incline + "% incline, 2.8-3.2 mph" },
+        { n: "Rolling hills", d: "Repeat: 2 min at " + incline + "%, 1 min at " + Math.max(1, incline - 3) + "% for " + mainMin + " min, 2.8-3.2 mph" },
+        { n: "Pyramid", d: "Raise incline 1% every 2 min up to " + incline + "%, then back down, " + mainMin + " min total" },
+      ];
+      const st = styles[Math.floor(R() * styles.length)];
+      title = "Incline Walk: " + st.n;
+      blocks.push({ name: "Treadmill (" + (mainMin + 8) + " min)", items: [it("tmwarm", "5 min, 0-1%, 2.5-3.0 mph"), it("tmmain", st.d), it("tmcool", "3 min, flat, easy")] });
+      blocks.push({ name: "Heel and calf care (5 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(heelPool), "1-2 min"), it(pick(heelPool), "30 sec each")] });
+      note = "No running. If your heel is sore today, flip the heel-sore switch and you get a seated and floor cardio session instead.";
+    } else if (type === "walk" && heelSore) {
+      title = "Low-Impact Cardio Circuit (heel friendly)";
+      const moves = ["kneetuck", "bicycle", "seatedcurlpress", "supinelegs", "seatedtwist", "bridgemarch", "deadbug", "sideleg"];
+      const circ = [];
+      for (let i = 0; i < 5; i++) circ.push(it(pick(moves), "40 sec on, 20 sec off"));
+      blocks.push({ name: "Warm-up", items: [it("catcow", "60 sec"), it("bridgewarm", "60 sec")] });
+      blocks.push({ name: "Circuit: 3 rounds, 1 min rest between rounds (17 min)", items: circ });
+      blocks.push({ name: "Heel care", items: [it("plantar", "30 sec x 3 each"), it("footroll", "2 min"), it("anklealpha", "1 round each foot")] });
+      note = "Everything here is seated or lying down so your heel gets a break.";
+    } else if (type === "yoga") {
+      const theme = YOGA_THEMES[Math.floor(R() * YOGA_THEMES.length)];
+      title = "Yoga: " + theme.name;
+      const poses = theme.poses.filter((p) => !(heelSore && EX[p].heel >= 1));
+      const chosen = [];
+      const pool = poses.slice();
+      while (chosen.length < 7 && pool.length) chosen.push(pool.splice(Math.floor(R() * pool.length), 1)[0]);
+      blocks.push({ name: "Open (3 min)", items: [it("y_childs", "1 min"), it("y_catcow", "8 slow breaths")] });
+      blocks.push({ name: "Practice (about 18 min)", items: chosen.map((p) => it(p, "5-8 breaths, each side if one-sided")) });
+      blocks.push({ name: "Close (4 min)", items: [it("y_twist", "1 min each side"), it("y_savasana", "2-3 min")] });
+      note = "No chaturanga or full push-up transitions. Bend your knees in any fold, and never force heels to the floor.";
+    } else if (type === "rest") {
+      title = "Rest Day";
+      blocks.push({ name: "Optional gentle mobility (5-10 min)", items: [it("catcow", "1 min"), it("plantar", "30 sec x 3 each"), it("figure4", "30 sec each"), it("y_legswall", "3-5 min")] });
+      note = "Recovery is when you get stronger. A relaxed walk outside is fine too.";
+    }
+    return { type, title, blocks, note, heelSore };
+  }
+
+  // ---------- rendering helpers ----------
+  function header(title, showDate) {
+    let h = '<div class="hdr"><div class="hdr-row"><h1>' + esc(title) + '</h1><button class="icon" data-a="tab" data-v="more" aria-label="Settings">⚙</button></div>';
+    if (showDate) {
+      const isToday = S.date === today();
+      h += '<div class="datenav"><button data-a="day" data-v="-1">‹</button><span>' + (isToday ? "Today, " : "") + esc(fmtDate(S.date)) + '</span><button data-a="day" data-v="1">›</button>' +
+        (isToday ? "" : '<button class="pill" data-a="gotoday">Today</button>') + "</div>";
+    }
+    return h + "</div>";
+  }
+  function bar(val, goal, cls) {
+    const pct = Math.min(100, goal ? (val / goal) * 100 : 0);
+    return '<div class="bar"><div class="fill ' + (cls || "") + '" style="width:' + pct + '%"></div></div>';
+  }
+  function calClass(total) {
+    const g = DB.settings.calGoal;
+    if (total <= g) return "green";
+    if (total <= g + 200) return "yellow";
+    return "red";
+  }
+
+  // ---------- views ----------
+  function viewToday() {
+    const d = peekDay(S.date);
+    const plan = buildPlan(S.date);
+    const tc = totalCal(d), g = DB.settings.calGoal;
+    const dc = drinkCount(d);
+    let h = header("Fit Journey", true);
+    h += backupBanner();
+    // workout card
+    const status = d.rest ? '<span class="tag blue">Rest day logged</span>' : d.workout && d.workout.done ? '<span class="tag green">Completed</span>' : '<span class="tag gray">Not done yet</span>';
+    h += '<div class="card tap" data-a="tab" data-v="workout"><div class="row"><div><div class="label">Workout</div><div class="big">' + esc(plan.title) + "</div></div>" + status + "</div></div>";
+    // calories card
+    const left = g - tc;
+    h += '<div class="card tap" data-a="tab" data-v="food"><div class="label">Calories</div><div class="row"><div class="big">' + tc + ' <small>/ ' + g + "</small></div><div class=\"" + (left >= 0 ? "ok" : "bad") + '">' + (left >= 0 ? left + " left" : -left + " over") + "</div></div>" +
+      bar(tc, g, (d.food || d.drinks) ? calClass(tc) : "") +
+      '<div class="row sub"><span>Protein ' + protein(d) + " / " + DB.settings.proteinGoal + " g</span><span>Drinks " + dc + (dc ? " (" + drinkCal(d) + " cal)" : "") + "</span></div></div>";
+    // weight quick card
+    const lastW = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    h += '<div class="card"><div class="label">Weight</div><div class="row"><div class="big">' + (lastW ? lastW.lb + " <small>lb on " + esc(fmtDate(lastW.date)) + "</small>" : "<small>No weigh-ins yet</small>") +
+      '</div></div><div class="row gap"><input id="wIn" type="number" inputmode="decimal" step="0.1" placeholder="Weight (lb)"><button class="btn" data-a="addWeight">Log for this date</button></div>' + weightChart() + "</div>";
+    // streaks
+    h += '<div class="card"><div class="label">This year</div>' + statsLine() + "</div>";
+    return h;
+  }
+
+  function statsLine() {
+    const st = DB.settings.startDate, t = today();
+    let ex = 0, cal = 0, dry = 0, n = 0;
+    for (let x = st; x <= t; x = addDays(x, 1)) {
+      n++; const d = peekDay(x);
+      if ((d.workout && d.workout.done) || d.rest) ex++;
+      if ((d.food && d.food.length) && totalCal(d) <= DB.settings.calGoal) cal++;
+      if (drinkCount(d) === 0) dry++;
+    }
+    let streak = 0;
+    for (let x = t; x >= st; x = addDays(x, -1)) {
+      const d = peekDay(x);
+      if ((d.workout && d.workout.done) || d.rest) streak++;
+      else if (x === t) continue;
+      else break;
+    }
+    return '<div class="stats"><div><b>' + streak + "</b><span>day workout streak</span></div><div><b>" + ex + "/" + n + "</b><span>active or rest days</span></div><div><b>" + cal + "</b><span>days under goal</span></div><div><b>" + dry + "</b><span>alcohol-free days</span></div></div>";
+  }
+
+  function weightChart() {
+    const pts = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-30);
+    if (pts.length < 2) return pts.length ? '<p class="muted">Log another weigh-in to see your trend.</p>' : '<p class="muted">Weigh in once a week, same time of day, for an honest trend.</p>';
+    const W = 320, H = 110, pad = 22;
+    const ys = pts.map((p) => p.lb);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    if (hi - lo < 4) { lo -= 2; hi += 2; }
+    const x = (i) => pad + (i * (W - pad * 2)) / (pts.length - 1);
+    const y = (v) => H - pad + 6 - ((v - lo) / (hi - lo)) * (H - pad * 2);
+    const path = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p.lb).toFixed(1)).join(" ");
+    const dots = pts.map((p, i) => '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(p.lb).toFixed(1) + '" r="3"/>').join("");
+    const change = (pts[pts.length - 1].lb - pts[0].lb).toFixed(1);
+    return '<svg class="wchart" viewBox="0 0 ' + W + " " + H + '"><text x="2" y="12">' + hi.toFixed(0) + '</text><text x="2" y="' + (H - 6) + '">' + lo.toFixed(0) + '</text><path d="' + path + '"/>' + dots + '</svg><p class="muted">Change over ' + pts.length + " weigh-ins: " + (change > 0 ? "+" : "") + change + " lb</p>";
+  }
+
+  function backupBanner() {
+    const lb = DB.settings.lastBackup;
+    const since = lb ? daysBetween(lb.slice(0, 10), today()) : daysBetween(DB.settings.startDate, today());
+    const hasData = Object.keys(DB.days).length > 0;
+    if (!hasData || since < 14) return "";
+    return '<div class="banner" data-a="backup">' + (lb ? "Last backup was " + since + " days ago." : "You have not backed up yet.") + " Tap to back up now.</div>";
+  }
+
+  function viewWorkout() {
+    const d = peekDay(S.date);
+    const w = d.workout || {};
+    const plan = buildPlan(S.date);
+    const sug = suggestType(S.date);
+    let h = header("Workout", true);
+    h += '<div class="card"><div class="label">Session type ' + (w.type || d.rest ? "" : '<span class="tag gray">suggested</span>') + '</div><div class="chips">';
+    ["strengthA", "strengthB", "walk", "yoga", "rest"].forEach((t) => {
+      h += '<button class="chip ' + (plan.type === t ? "on" : "") + '" data-a="setType" data-v="' + t + '">' + TYPE_SHORT[t] + (t === sug ? " ★" : "") + "</button>";
+    });
+    h += '</div><p class="muted">★ = app suggestion based on this week (2 strength, 2 walk, 2 yoga, 1 floating rest day).</p>';
+    h += '<label class="switch"><input type="checkbox" data-a="heel" ' + (w.heelSore ? "checked" : "") + '> <span>Heel is sore today (removes standing and impact moves)</span></label>';
+    h += '<div class="row gap"><button class="btn ghost" data-a="shuffle">↻ Different exercises</button></div></div>';
+
+    h += '<div class="card"><h2>' + esc(plan.title) + "</h2>" + (plan.note ? '<p class="muted">' + esc(plan.note) + "</p>" : "");
+    let idx = 0;
+    const checks = w.checks || {};
+    plan.blocks.forEach((b) => {
+      h += '<h3>' + esc(b.name) + "</h3>";
+      b.items.forEach((itm) => {
+        const ex = EX[itm.id];
+        const k = itm.id + "_" + idx++;
+        const on = checks[k];
+        h += '<div class="ex ' + (on ? "done" : "") + '"><button class="ck" data-a="check" data-v="' + k + '">' + (on ? "✓" : "") + '</button><div class="exb"><div class="exn">' + esc(ex.n) + '</div><div class="rx">' + esc(itm.rx) + '</div><details><summary>How to</summary><p>' + esc(ex.c) + '</p><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(ex.n.replace(/\(.*?\)/g, "") + " exercise form") + '">Watch a demo video ↗</a></details></div></div>';
+      });
+    });
+    h += "</div>";
+    if (plan.type === "rest") {
+      h += d.rest ? '<button class="btn wide blue" data-a="rest">✓ Rest day logged (tap to undo)</button>' : '<button class="btn wide blue" data-a="rest">Log rest day</button>';
+    } else {
+      h += w.done ? '<button class="btn wide green" data-a="complete">✓ Workout complete (tap to undo)</button>' : '<button class="btn wide green" data-a="complete">Mark workout complete</button>';
+    }
+    h += '<p class="muted center">Stop any exercise that causes sharp pain. Mild muscle effort is fine; joint pain is not.</p>';
+    return h;
+  }
+
+  const MEALS = ["Breakfast", "Lunch", "Dinner", "Snacks"];
+  function viewFood() {
+    const d = peekDay(S.date);
+    const tc = totalCal(d), g = DB.settings.calGoal;
+    let h = header("Food and Drinks", true);
+    h += '<div class="card sticky"><div class="row"><div class="big">' + tc + " <small>/ " + g + ' cal</small></div><div class="' + (tc <= g ? "ok" : "bad") + '">' + (tc <= g ? g - tc + " left" : tc - g + " over") + "</div></div>" + bar(tc, g, (d.food || d.drinks) ? calClass(tc) : "") +
+      '<div class="row sub"><span>Protein ' + protein(d) + " g</span><span>Food " + foodCal(d) + " · Drinks " + drinkCal(d) + (DB.settings.alcoholCounts ? "" : " (not counted)") + "</span></div></div>";
+    MEALS.forEach((m) => {
+      const items = (d.food || []).filter((f) => f.meal === m);
+      const sub = items.reduce((a, f) => a + f.cal, 0);
+      h += '<div class="card"><div class="row"><h2>' + m + '</h2><span class="muted">' + sub + " cal</span></div>";
+      items.forEach((f) => {
+        h += '<div class="li"><div><div>' + esc(f.name) + '</div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + (f.p ? " · " + f.p + " g protein" : "") + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delFood" data-v="' + f.id + '">✕</button></div></div>';
+      });
+      h += '<button class="btn ghost" data-a="addFood" data-v="' + m + '">+ Add to ' + m + "</button></div>";
+    });
+    const drinks = d.drinks || [];
+    h += '<div class="card"><div class="row"><h2>Alcohol</h2><span class="muted">' + drinkCount(d) + " drinks · " + drinkCal(d) + " cal</span></div>";
+    drinks.forEach((f) => {
+      h += '<div class="li"><div><div>' + esc(f.name) + '</div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delDrink" data-v="' + f.id + '">✕</button></div></div>';
+    });
+    h += '<button class="btn ghost" data-a="addDrink">+ Add drink</button></div>';
+    return h;
+  }
+  const fmtQty = (q) => (Math.round(q * 100) / 100).toString();
+
+  function viewRecipes() {
+    let h = header("Recipes", false);
+    const filters = ["All", "Blackstone", "Grill", "Oven", "Stovetop", "No-cook"];
+    h += '<div class="chips scroll">' + filters.map((f) => '<button class="chip ' + (S.recipeFilter === f ? "on" : "") + '" data-a="rfilter" data-v="' + f + '">' + f + "</button>").join("") + "</div>";
+    h += '<input id="rq" class="search" placeholder="Search recipes" value="' + esc(S.recipeQ) + '">';
+    const q = S.recipeQ.toLowerCase();
+    RECIPES.forEach((r, i) => {
+      if (S.recipeFilter !== "All" && !r.m.includes(S.recipeFilter)) return;
+      if (q && !(r.name + " " + r.ing.join(" ")).toLowerCase().includes(q)) return;
+      h += '<div class="card tap" data-a="recipe" data-v="' + i + '"><div class="exn">' + esc(r.name) + '</div><div class="row sub"><span>' + r.cal + " cal · " + r.p + " g protein per serving</span><span>" + esc(r.time) + '</span></div><div class="tags">' + r.m.map((m) => '<span class="tag ' + (m === "Blackstone" ? "dark" : "gray") + '">' + m + "</span>").join("") + "</div></div>";
+    });
+    return h;
+  }
+
+  function viewCalendar() {
+    let h = header("Calendars", false);
+    h += '<div class="seg">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
+    h += '<div class="yearnav"><button data-a="year" data-v="-1">‹</button><b>' + S.calYear + '</b><button data-a="year" data-v="1">›</button></div>';
+    const legend = {
+      exercise: [["green", "Exercised"], ["blue", "Rest day"], ["red", "Missed"], ["none", "Before start / future"]],
+      calories: [["green", "At or under " + DB.settings.calGoal], ["yellow", "1-200 over"], ["red", "201+ over"], ["gray", "Nothing logged"]],
+      drinks: [["green", "0 drinks"], ["yellow", "1-3 drinks"], ["red", "4+ drinks"]],
+    }[S.calMode];
+    h += '<div class="legend">' + legend.map(([c, l]) => '<span><i class="c-' + c + '"></i>' + esc(l) + "</span>").join("") + "</div>";
+    h += '<div class="months">';
+    const t = today(), st = DB.settings.startDate;
+    let counts = { green: 0, yellow: 0, red: 0, blue: 0 };
+    for (let m = 0; m < 12; m++) {
+      const first = new Date(S.calYear, m, 1);
+      const nd = new Date(S.calYear, m + 1, 0).getDate();
+      const off = first.getDay();
+      h += '<div class="month"><div class="mname">' + MONTHS[m] + '</div><div class="dow"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div><div class="grid">';
+      for (let i = 0; i < off; i++) h += "<span></span>";
+      for (let dd = 1; dd <= nd; dd++) {
+        const ds = iso(new Date(S.calYear, m, dd));
+        const c = dayColor(ds, t, st);
+        if (counts[c] !== undefined) counts[c]++;
+        h += '<span class="d c-' + c + (ds === t ? " today" : "") + '" data-a="openDay" data-v="' + ds + '">' + dd + "</span>";
+      }
+      h += "</div></div>";
+    }
+    h += "</div>";
+    h += '<div class="card"><div class="stats">' +
+      (S.calMode === "exercise" ? stat(counts.green, "exercise days") + stat(counts.blue, "rest days") + stat(counts.red, "missed")
+        : stat(counts.green, "green") + stat(counts.yellow, "yellow") + stat(counts.red, "red")) + "</div></div>";
+    h += '<p class="muted center">Tap any day to open and edit it.</p>';
+    return h;
+  }
+  const stat = (n, l) => "<div><b>" + n + "</b><span>" + l + "</span></div>";
+
+  function dayColor(ds, t, st) {
+    if (ds < st || ds > t) return "none";
+    const d = peekDay(ds);
+    if (S.calMode === "exercise") {
+      if (d.workout && d.workout.done) return "green";
+      if (d.rest) return "blue";
+      return ds === t ? "pending" : "red";
+    }
+    if (S.calMode === "calories") {
+      if (!(d.food && d.food.length) && !(d.drinks && d.drinks.length)) return ds === t ? "pending" : "gray";
+      return calClass(totalCal(d));
+    }
+    const n = drinkCount(d);
+    return n === 0 ? "green" : n <= 3 ? "yellow" : "red";
+  }
+
+  function viewMore() {
+    const s = DB.settings;
+    let h = header("Settings and Backup", false);
+    h += '<div class="card"><h2>Goals</h2>' +
+      '<label class="field">Daily calorie goal<input type="number" inputmode="numeric" id="sCal" value="' + s.calGoal + '"></label>' +
+      '<p class="muted">Set for 6\'1", 215 lb, age 44, lightly active: maintenance is about 2,600-2,650, so 2,100 is about a 500 calorie daily deficit (about 1 lb per week). Lower it as your weight drops, but stay above 1,800.</p>' +
+      '<label class="field">Daily protein goal (g)<input type="number" inputmode="numeric" id="sPro" value="' + s.proteinGoal + '"></label>' +
+      '<label class="switch"><input type="checkbox" id="sAlc" ' + (s.alcoholCounts ? "checked" : "") + '> <span>Alcohol calories count toward the daily total</span></label>' +
+      '<label class="field">Tracking start date<input type="date" id="sStart" value="' + s.startDate + '"></label>' +
+      '<button class="btn" data-a="saveSettings">Save settings</button></div>';
+    h += '<div class="card"><h2>Backup and transfer</h2><p class="muted">Your data is stored on this phone and survives closing the app and rebooting. Back up every couple of weeks, and before switching phones. On a new phone, install the app and tap Restore.</p>' +
+      '<p>Last backup: <b>' + (s.lastBackup ? esc(fmtDate(s.lastBackup.slice(0, 10))) : "never") + "</b></p>" +
+      '<button class="btn wide" data-a="backup">⬇ Back up now (save file)</button>' +
+      (navigator.canShare ? '<button class="btn wide ghost" data-a="shareBackup">Share backup to Google Drive / email</button>' : "") +
+      '<button class="btn wide ghost" data-a="restore">⬆ Restore from backup file</button><input type="file" id="fileIn" accept=".json,application/json" hidden></div>';
+    h += '<div class="card"><h2>Weigh-ins</h2>' + (DB.weights.length ? DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).map((w) => '<div class="li"><div>' + esc(fmtDate(w.date)) + '</div><div class="r"><b>' + w.lb + ' lb</b><button class="x" data-a="delWeight" data-v="' + w.date + '">✕</button></div></div>').join("") : '<p class="muted">None yet. Log them on the Today screen.</p>') + "</div>";
+    h += '<div class="card"><h2>My saved foods</h2>' + (DB.customFoods.length ? DB.customFoods.map((f, i) => '<div class="li"><div>' + esc(f.name) + '<div class="muted">' + esc(f.serving) + " · " + f.cal + ' cal</div></div><button class="x" data-a="delCustom" data-v="' + i + '">✕</button></div>').join("") : '<p class="muted">Custom foods you save show up here.</p>') + "</div>";
+    h += '<div class="card"><h2>Danger zone</h2><button class="btn wide red" data-a="wipe">Erase all data on this phone</button></div>';
+    h += '<p class="muted center">Fit Journey v1.0 · Calorie values are estimates.</p>';
+    return h;
+  }
+
+  // ---------- modals ----------
+  function openModal(html) {
+    $("#modal").innerHTML = '<div class="sheet"><button class="close" data-a="closeModal">✕</button>' + html + "</div>";
+    $("#modal").classList.add("show");
+  }
+  function closeModal() { $("#modal").classList.remove("show"); $("#modal").innerHTML = ""; }
+
+  let MCTX = {};
+  function foodModal(meal) {
+    MCTX = { kind: "food", meal, sel: null, qty: 1 };
+    openModal('<h2>Add to ' + esc(meal) + '</h2><input id="fq" class="search" placeholder="Search foods (e.g. eggs, brat, rice)" autocomplete="off"><div id="fres" class="results"></div>' +
+      '<details class="custom"><summary>Not listed? Add a custom food</summary>' +
+      '<label class="field">Name<input id="cName"></label><label class="field">Serving<input id="cServ" placeholder="e.g. 1 cup"></label>' +
+      '<div class="row gap"><label class="field">Calories<input id="cCal" type="number" inputmode="numeric"></label><label class="field">Protein g<input id="cPro" type="number" inputmode="numeric"></label></div>' +
+      '<label class="switch"><input type="checkbox" id="cSave" checked> <span>Save to My foods for next time</span></label><button class="btn wide" data-a="addCustomFood">Add</button></details>');
+    renderFoodResults("");
+    setTimeout(() => { const i = $("#fq"); if (i) i.focus(); }, 50);
+  }
+  function allFoods() { return DB.customFoods.map((f) => [f.name, f.serving, f.cal, f.p || 0, true]).concat(FOODS); }
+  function recentFoods() {
+    const seen = new Map();
+    const dates = Object.keys(DB.days).sort().reverse().slice(0, 30);
+    for (const dt of dates) for (const f of (DB.days[dt].food || [])) {
+      if (!seen.has(f.name) && f.base) seen.set(f.name, f.base);
+      if (seen.size >= 8) break;
+    }
+    return [...seen.values()];
+  }
+  function renderFoodResults(q) {
+    q = q.trim().toLowerCase();
+    let list;
+    if (!q) {
+      const rec = recentFoods();
+      list = rec.length ? rec : allFoods().slice(0, 12);
+    } else {
+      const toks = q.split(/\s+/);
+      list = allFoods().filter((f) => toks.every((t) => f[0].toLowerCase().includes(t))).slice(0, 40);
+    }
+    $("#fres").innerHTML = (!q && recentFoods().length ? '<div class="muted">Recent</div>' : "") +
+      (list.length ? list.map((f, i) => '<div class="res" data-a="pickFood" data-v="' + i + '"><div>' + esc(f[0]) + (f[4] ? ' <span class="tag gray">mine</span>' : "") + '<div class="muted">' + esc(f[1]) + '</div></div><b>' + f[2] + "</b></div>").join("") : '<p class="muted">No match. Add it as a custom food below.</p>');
+    MCTX.list = list;
+  }
+  function qtyPanel(name, serving, cal, p, action) {
+    return '<div class="qty"><div class="exn">' + esc(name) + '</div><div class="muted">' + esc(serving) + " · " + cal + " cal" + (p ? " · " + p + " g protein" : "") + " each</div>" +
+      '<div class="stepper"><button data-a="qty" data-v="-0.5">−</button><span id="qv">' + fmtQty(MCTX.qty) + '</span><button data-a="qty" data-v="0.5">+</button></div>' +
+      '<div class="center big" id="qcal">' + Math.round(cal * MCTX.qty) + ' cal</div><button class="btn wide green" data-a="' + action + '">Add</button></div>';
+  }
+  function drinkModal() {
+    MCTX = { kind: "drink", sel: null, qty: 1 };
+    const list = DB.customDrinks.map((d) => [d.name, d.serving, d.cal, true]).concat(DRINKS);
+    MCTX.list = list;
+    openModal('<h2>Add alcohol</h2><input id="dq" class="search" placeholder="Search drinks" autocomplete="off"><div id="dres" class="results">' + drinkRows(list) + '</div>' +
+      '<details class="custom"><summary>Not listed? Add a custom drink</summary><label class="field">Name<input id="dName"></label><label class="field">Serving<input id="dServ" placeholder="e.g. 12 oz"></label><label class="field">Calories per drink<input id="dCal" type="number" inputmode="numeric"></label><button class="btn wide" data-a="addCustomDrink">Save drink</button></details>');
+  }
+  function drinkRows(list) {
+    return list.map((f, i) => '<div class="res" data-a="pickDrink" data-v="' + i + '"><div>' + esc(f[0]) + '<div class="muted">' + esc(f[1]) + '</div></div><b>' + f[2] + "</b></div>").join("");
+  }
+  function recipeModal(i) {
+    const r = RECIPES[i];
+    MCTX = { kind: "recipe", i, qty: 1, meal: "Dinner" };
+    openModal('<h2>' + esc(r.name) + '</h2><div class="muted">' + r.serv + " servings · " + esc(r.time) + " · " + r.cal + " cal and " + r.p + " g protein per serving</div>" +
+      "<h3>Ingredients</h3><ul>" + r.ing.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul><h3>Steps</h3><ol>" + r.steps.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>" +
+      '<h3>Log it</h3><div class="chips">' + MEALS.map((m) => '<button class="chip ' + (m === "Dinner" ? "on" : "") + '" data-a="rmeal" data-v="' + m + '">' + m + "</button>").join("") + "</div>" +
+      '<div class="stepper"><button data-a="qty" data-v="-0.5">−</button><span id="qv">1</span><button data-a="qty" data-v="0.5">+</button></div><div class="muted center">servings, logged to ' + esc(fmtDate(S.date)) + '</div>' +
+      '<div class="center big" id="qcal">' + r.cal + ' cal</div><button class="btn wide green" data-a="logRecipe">Add to food log</button>');
+  }
+
+  // ---------- backup ----------
+  function backupBlob() {
+    const data = JSON.stringify({ app: "FitJourney", exported: new Date().toISOString(), data: DB }, null, 1);
+    return new Blob([data], { type: "application/json" });
+  }
+  function markBackup() { DB.settings.lastBackup = new Date().toISOString(); save(); render(); }
+  function doBackup() {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(backupBlob());
+    a.download = "fitjourney-backup-" + today() + ".json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    markBackup();
+    toast("Backup saved to your Downloads folder");
+  }
+  async function shareBackup() {
+    const file = new File([backupBlob()], "fitjourney-backup-" + today() + ".json", { type: "application/json" });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "Fit Journey backup" }); markBackup(); }
+      else doBackup();
+    } catch (e) { if (e.name !== "AbortError") doBackup(); }
+  }
+  function doRestore(file) {
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const obj = JSON.parse(fr.result);
+        const data = obj.data || obj;
+        if (!data.days || !data.settings) throw new Error("This does not look like a Fit Journey backup file.");
+        const n = Object.keys(data.days).length;
+        if (!confirm("Restore " + n + " days of history? This replaces everything currently on this phone.")) return;
+        DB = data; load2(); save(); S.date = today(); render(); toast("Restore complete");
+      } catch (e) { alert("Restore failed: " + e.message); }
+    };
+    fr.readAsText(file);
+  }
+  function load2() { localStorage.setItem(KEY, JSON.stringify(DB)); load(); }
+
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  // ---------- render ----------
+  function render() {
+    const views = { today: viewToday, workout: viewWorkout, food: viewFood, recipes: viewRecipes, calendar: viewCalendar, more: viewMore };
+    $("#main").innerHTML = views[S.tab]();
+    document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.tab));
+  }
+
+  // ---------- events ----------
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-a]");
+    if (!el) return;
+    if (el.tagName === "INPUT") return;
+    const a = el.dataset.a, v = el.dataset.v;
+    const d = () => day(S.date);
+    switch (a) {
+      case "tab": S.tab = v; render(); window.scrollTo(0, 0); if (v === "calendar") { const t = document.querySelector(".grid .today"); if (t) t.closest(".month").scrollIntoView({ block: "center" }); } break;
+      case "day": S.date = addDays(S.date, +v); render(); break;
+      case "gotoday": S.date = today(); render(); break;
+      case "openDay": S.date = v; S.tab = "today"; render(); window.scrollTo(0, 0); break;
+      case "setType": {
+        const dd = d(); dd.workout = dd.workout || {};
+        if (v === "rest") { dd.workout.type = null; dd.workout.done = false; dd.viewRest = true; }
+        else { dd.rest = false; delete dd.viewRest; dd.workout.type = v; dd.workout.checks = {}; dd.workout.done = false; }
+        save(); render(); break;
+      }
+      case "shuffle": { const t = effectiveType(S.date); const w = (d().workout = d().workout || {}); w.shuffle = (w.shuffle || 0) + 1; w.checks = {}; if (!w.type && t !== "rest") w.type = t; save(); render(); break; }
+      case "check": { const t = effectiveType(S.date); const w = (d().workout = d().workout || {}); if (!w.type && t !== "rest") w.type = t; w.checks = w.checks || {}; w.checks[v] = !w.checks[v]; save(); render(); break; }
+      case "complete": {
+        const t = effectiveType(S.date); const dd = d(); const w = (dd.workout = dd.workout || {});
+        if (!w.type) w.type = t === "rest" ? "walk" : t;
+        w.done = !w.done; dd.rest = false;
+        if (w.done) { const plan = buildPlan(S.date); let i = 0; w.checks = {}; plan.blocks.forEach((b) => b.items.forEach((it) => (w.checks[it.id + "_" + i++] = true))); toast("Nice work! Logged as green."); }
+        save(); render(); break;
+      }
+      case "rest": {
+        const dd = d(); dd.rest = !dd.rest; if (dd.rest && dd.workout) dd.workout.done = false; delete dd.viewRest; save(); render();
+        if (dd.rest) toast("Rest day logged (blue)"); break;
+      }
+      case "addFood": foodModal(v); break;
+      case "pickFood": {
+        const f = MCTX.list[+v]; MCTX.sel = f; MCTX.qty = 1;
+        $("#fres").innerHTML = qtyPanel(f[0], f[1], f[2], f[3], "confirmFood"); break;
+      }
+      case "qty": {
+        MCTX.qty = Math.max(0.5, Math.round((MCTX.qty + +v) * 2) / 2);
+        $("#qv").textContent = fmtQty(MCTX.qty);
+        const cal = MCTX.kind === "recipe" ? RECIPES[MCTX.i].cal : MCTX.sel[2];
+        $("#qcal").textContent = Math.round(cal * MCTX.qty) + " cal"; break;
+      }
+      case "confirmFood": {
+        const f = MCTX.sel, dd = d(); dd.food = dd.food || [];
+        dd.food.push({ id: uid(), meal: MCTX.meal, name: f[0], serving: f[1], qty: MCTX.qty, cal: Math.round(f[2] * MCTX.qty), p: Math.round((f[3] || 0) * MCTX.qty), base: [f[0], f[1], f[2], f[3] || 0] });
+        save(); closeModal(); render(); toast("Added " + f[0]); break;
+      }
+      case "addCustomFood": {
+        const name = $("#cName").value.trim(), serving = $("#cServ").value.trim() || "1 serving", cal = Math.round(+$("#cCal").value), p = Math.round(+$("#cPro").value || 0);
+        if (!name || !(cal >= 0) || $("#cCal").value === "") { alert("Enter a name and calories."); return; }
+        if ($("#cSave").checked && !DB.customFoods.some((c) => c.name.toLowerCase() === name.toLowerCase())) DB.customFoods.unshift({ name, serving, cal, p });
+        MCTX.sel = [name, serving, cal, p]; MCTX.qty = 1;
+        $("#fres").innerHTML = qtyPanel(name, serving, cal, p, "confirmFood");
+        el.closest("details").open = false; save(); break;
+      }
+      case "delFood": { const dd = d(); dd.food = (dd.food || []).filter((f) => f.id !== v); save(); render(); break; }
+      case "addDrink": drinkModal(); break;
+      case "pickDrink": {
+        const f = MCTX.list[+v]; MCTX.sel = f; MCTX.qty = 1;
+        $("#dres").innerHTML = qtyPanel(f[0], f[1], f[2], 0, "confirmDrink"); break;
+      }
+      case "confirmDrink": {
+        const f = MCTX.sel, dd = d(); dd.drinks = dd.drinks || [];
+        dd.drinks.push({ id: uid(), name: f[0], serving: f[1], qty: MCTX.qty, cal: Math.round(f[2] * MCTX.qty) });
+        save(); closeModal(); render(); toast("Added " + fmtQty(MCTX.qty) + " × " + f[0]); break;
+      }
+      case "addCustomDrink": {
+        const name = $("#dName").value.trim(), serving = $("#dServ").value.trim() || "1 drink", cal = Math.round(+$("#dCal").value);
+        if (!name || $("#dCal").value === "") { alert("Enter a name and calories."); return; }
+        DB.customDrinks.unshift({ name, serving, cal }); save();
+        MCTX.sel = [name, serving, cal]; MCTX.qty = 1;
+        $("#dres").innerHTML = qtyPanel(name, serving, cal, 0, "confirmDrink"); el.closest("details").open = false; break;
+      }
+      case "delDrink": { const dd = d(); dd.drinks = (dd.drinks || []).filter((f) => f.id !== v); save(); render(); break; }
+      case "recipe": recipeModal(+v); break;
+      case "rmeal": MCTX.meal = v; document.querySelectorAll('[data-a="rmeal"]').forEach((b) => b.classList.toggle("on", b.dataset.v === v)); break;
+      case "logRecipe": {
+        const r = RECIPES[MCTX.i], dd = d(); dd.food = dd.food || [];
+        dd.food.push({ id: uid(), meal: MCTX.meal, name: r.name, serving: "1 serving", qty: MCTX.qty, cal: Math.round(r.cal * MCTX.qty), p: Math.round(r.p * MCTX.qty), base: [r.name, "1 serving", r.cal, r.p] });
+        save(); closeModal(); toast("Logged to " + MCTX.meal); break;
+      }
+      case "rfilter": S.recipeFilter = v; render(); break;
+      case "calMode": S.calMode = v; render(); break;
+      case "year": S.calYear += +v; render(); break;
+      case "addWeight": {
+        const lb = parseFloat($("#wIn").value);
+        if (!(lb > 50 && lb < 700)) { alert("Enter your weight in pounds."); return; }
+        DB.weights = DB.weights.filter((w) => w.date !== S.date); DB.weights.push({ date: S.date, lb: Math.round(lb * 10) / 10 });
+        save(); render(); toast("Weight logged"); break;
+      }
+      case "delWeight": DB.weights = DB.weights.filter((w) => w.date !== v); save(); render(); break;
+      case "delCustom": DB.customFoods.splice(+v, 1); save(); render(); break;
+      case "saveSettings": {
+        const cal = parseInt($("#sCal").value, 10), pro = parseInt($("#sPro").value, 10);
+        if (cal >= 1000 && cal <= 5000) DB.settings.calGoal = cal;
+        if (pro >= 0 && pro <= 400) DB.settings.proteinGoal = pro;
+        DB.settings.alcoholCounts = $("#sAlc").checked;
+        if ($("#sStart").value) DB.settings.startDate = $("#sStart").value;
+        save(); render(); toast("Settings saved"); break;
+      }
+      case "backup": doBackup(); break;
+      case "shareBackup": shareBackup(); break;
+      case "restore": $("#fileIn").click(); break;
+      case "wipe":
+        if (confirm("Erase ALL Fit Journey data on this phone? Back up first if you might want it.") && confirm("Are you sure? This cannot be undone.")) { localStorage.removeItem(KEY); load(); render(); toast("All data erased"); }
+        break;
+      case "closeModal": closeModal(); break;
+    }
+  });
+
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "fq") renderFoodResults(e.target.value);
+    if (e.target.id === "dq") {
+      const q = e.target.value.trim().toLowerCase();
+      const all = DB.customDrinks.map((d) => [d.name, d.serving, d.cal, true]).concat(DRINKS);
+      MCTX.list = all.filter((f) => !q || q.split(/\s+/).every((t) => f[0].toLowerCase().includes(t)));
+      $("#dres").innerHTML = drinkRows(MCTX.list);
+    }
+    if (e.target.id === "rq") {
+      S.recipeQ = e.target.value; const pos = e.target.selectionStart; render();
+      const i = $("#rq"); i.focus(); i.setSelectionRange(pos, pos);
+    }
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.dataset && e.target.dataset.a === "heel") {
+      const w = (day(S.date).workout = day(S.date).workout || {});
+      w.heelSore = e.target.checked; w.checks = {}; save(); render();
+    }
+    if (e.target.id === "fileIn" && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ""; }
+  });
+  $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+
+  // ---------- boot ----------
+  load();
+  save();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  // refresh "today" when app resumes on a new day
+  let lastToday = today();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && today() !== lastToday) { if (S.date === lastToday) S.date = today(); lastToday = today(); render(); }
+  });
+  render();
+})();
