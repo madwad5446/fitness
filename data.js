@@ -3,6 +3,18 @@
 
 // [name, serving, calories, protein g]
 const FOODS = [
+  // Paul's regulars (shown first)
+  ["Coffee + flavored creamer", "per 1 tbsp creamer", 37, 0],
+  ["Banana", "1 medium", 105, 1],
+  ["Yoplait Original yogurt", "6 oz cup", 150, 6],
+  ["Yoplait Light yogurt", "6 oz cup", 90, 5],
+  ["Carrots, raw", "1 cup sticks", 50, 1],
+  ["Ranch, side cup", "2 oz cup", 260, 1],
+  ["Cucumber, sliced", "1 cup", 16, 1],
+  ["Turkey sandwich (white bread, Sargento, 4 turkey)", "1 sandwich", 290, 21],
+  ["Sargento cheese slice", "1 slice", 80, 5],
+  ["Deli turkey", "1 slice", 15, 3],
+  ["White bread", "1 slice", 75, 3],
   // Breakfast
   ["Egg, large", "1 egg", 72, 6],
   ["Scrambled eggs with butter", "2 eggs", 200, 13],
@@ -58,7 +70,6 @@ const FOODS = [
   ["Gatorade Zero", "20 oz", 5, 0],
   ["Sparkling water", "12 oz", 0, 0],
   // Fruit and vegetables
-  ["Banana", "1 medium", 105, 1],
   ["Apple", "1 medium", 95, 0],
   ["Orange", "1 medium", 62, 1],
   ["Strawberries", "1 cup", 50, 1],
