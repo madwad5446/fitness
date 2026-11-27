@@ -19,7 +19,7 @@
   function defaults() {
     return {
       v: 1,
-      settings: { calGoal: 2100, proteinGoal: 160, startDate: today(), alcoholCounts: true, lastBackup: null },
+      settings: { calGoal: 2100, proteinGoal: 160, startDate: today(), alcoholCounts: true, keepScreenOn: true, lastBackup: null },
       days: {}, weights: [], customFoods: [], customDrinks: [],
     };
   }
@@ -353,6 +353,7 @@
       o.connect(g).connect(actx.destination); o.start(now + off); o.stop(now + off + 0.65);
     });
   }
+  function applyScreenOn() { keepAwake(!document.hidden && DB.settings.keepScreenOn !== false); }
   async function keepAwake(on) {
     try {
       if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => (wakeLock = null)); }
@@ -373,7 +374,7 @@
       else any = true;
       paintTimer(key);
     }
-    if (!any) { clearInterval(tickHandle); tickHandle = null; keepAwake(false); }
+    if (!any) { clearInterval(tickHandle); tickHandle = null; }
   }
   function toggleTimer(key, secs) {
     unlockAudio();
@@ -382,7 +383,7 @@
     if (t.finished || t.remaining <= 0) { t.remaining = t.total; t.finished = false; }
     for (const k in TIMERS) if (k !== key && TIMERS[k].running) { TIMERS[k].remaining = tLeft(TIMERS[k]); TIMERS[k].running = false; paintTimer(k); }
     t.endAt = Date.now() + t.remaining * 1000; t.running = true;
-    paintTimer(key); keepAwake(true);
+    paintTimer(key);
     if (!tickHandle) tickHandle = setInterval(tick, 250);
   }
   function resetTimer(key, secs) {
@@ -526,6 +527,7 @@
       '<p class="muted">Set for 6\'1", 215 lb, age 44, lightly active: maintenance is about 2,600-2,650, so 2,100 is about a 500 calorie daily deficit (about 1 lb per week). Lower it as your weight drops, but stay above 1,800.</p>' +
       '<label class="field">Daily protein goal (g)<input type="number" inputmode="numeric" id="sPro" value="' + s.proteinGoal + '"></label>' +
       '<label class="switch"><input type="checkbox" id="sAlc" ' + (s.alcoholCounts ? "checked" : "") + '> <span>Alcohol calories count toward the daily total</span></label>' +
+      '<label class="switch"><input type="checkbox" id="sScreen" ' + (s.keepScreenOn !== false ? "checked" : "") + '> <span>Keep screen on while the app is open</span></label>' +
       '<label class="field">Tracking start date<input type="date" id="sStart" value="' + s.startDate + '"></label>' +
       '<button class="btn" data-a="saveSettings">Save settings</button></div>';
     h += '<div class="card"><h2>Backup and transfer</h2><p class="muted">Your data is stored on this phone and survives closing the app and rebooting. Back up every couple of weeks, and before switching phones. On a new phone, install the app and tap Restore.</p>' +
@@ -755,6 +757,7 @@
         if (cal >= 1000 && cal <= 5000) DB.settings.calGoal = cal;
         if (pro >= 0 && pro <= 400) DB.settings.proteinGoal = pro;
         DB.settings.alcoholCounts = $("#sAlc").checked;
+        DB.settings.keepScreenOn = $("#sScreen").checked; applyScreenOn();
         if ($("#sStart").value) DB.settings.startDate = $("#sStart").value;
         save(); render(); toast("Settings saved"); break;
       }
@@ -800,8 +803,11 @@
   // refresh "today" when app resumes on a new day
   let lastToday = today();
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && Object.values(TIMERS).some((t) => t.running)) { tick(); keepAwake(true); }
+    if (!document.hidden && Object.values(TIMERS).some((t) => t.running)) tick();
+    applyScreenOn();
     if (!document.hidden && today() !== lastToday) { if (S.date === lastToday) S.date = today(); lastToday = today(); render(); }
   });
   render();
+  applyScreenOn();
+  document.addEventListener("pointerdown", () => { if (!wakeLock) applyScreenOn(); }, { passive: true });
 })();
