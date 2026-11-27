@@ -40,7 +40,7 @@
   const peekDay = (date) => DB.days[date] || {};
 
   // ---------- UI state ----------
-  const S = { tab: "today", date: today(), calMode: "exercise", calYear: new Date().getFullYear(), recipeFilter: "All", recipeQ: "" };
+  const S = { wRange: (function () { try { return localStorage.getItem("fj_wrange") || "ALL"; } catch (e) { return "ALL"; } })(), tab: "today", date: today(), calMode: "exercise", calYear: new Date().getFullYear(), recipeFilter: "All", recipeQ: "" };
 
   // ---------- totals ----------
   function foodCal(d) { return (d.food || []).reduce((a, f) => a + f.cal, 0); }
@@ -265,19 +265,47 @@
     return '<div class="stats"><div><b>' + streak + "</b><span>day workout streak</span></div><div><b>" + ex + "/" + n + "</b><span>active or rest days</span></div><div><b>" + cal + "</b><span>days under goal</span></div><div><b>" + dry + "</b><span>alcohol-free days</span></div></div>";
   }
 
+  const W_RANGES = [["MTD", "MTD"], ["YTD", "YTD"], ["1Y", "1 yr"], ["2Y", "2 yr"], ["3Y", "3 yr"], ["ALL", "All"]];
+  function rangeStart(r) {
+    const t = parse(today());
+    if (r === "MTD") return iso(new Date(t.getFullYear(), t.getMonth(), 1));
+    if (r === "YTD") return iso(new Date(t.getFullYear(), 0, 1));
+    if (r === "1Y" || r === "2Y" || r === "3Y") { const n = +r[0]; return iso(new Date(t.getFullYear() - n, t.getMonth(), t.getDate())); }
+    return null;
+  }
   function weightChart() {
-    const pts = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-30);
-    if (pts.length < 2) return pts.length ? '<p class="muted">Log another weigh-in to see your trend.</p>' : '<p class="muted">Weigh in once a week, same time of day, for an honest trend.</p>';
-    const W = 320, H = 110, pad = 22;
+    const all = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    const r = S.wRange || "ALL";
+    let h = '<div class="chips wr">' + W_RANGES.map(([k, l]) => '<button class="chip ' + (r === k ? "on" : "") + '" data-a="wRange" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
+    if (!all.length) return h + '<p class="muted">Weigh in once a week, same time of day, for an honest trend.</p>';
+    const start = rangeStart(r) || all[0].date;
+    const end = today() > all[all.length - 1].date ? today() : all[all.length - 1].date;
+    const pts = all.filter((p) => p.date >= start && p.date <= end);
+    if (!pts.length) return h + '<p class="muted">No weigh-ins in this time frame yet.</p>';
+    const W = 340, H = 170, L = 34, Rt = 10, T = 10, B = 26;
     const ys = pts.map((p) => p.lb);
     let lo = Math.min(...ys), hi = Math.max(...ys);
-    if (hi - lo < 4) { lo -= 2; hi += 2; }
-    const x = (i) => pad + (i * (W - pad * 2)) / (pts.length - 1);
-    const y = (v) => H - pad + 6 - ((v - lo) / (hi - lo)) * (H - pad * 2);
-    const path = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p.lb).toFixed(1)).join(" ");
-    const dots = pts.map((p, i) => '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(p.lb).toFixed(1) + '" r="3"/>').join("");
-    const change = (pts[pts.length - 1].lb - pts[0].lb).toFixed(1);
-    return '<svg class="wchart" viewBox="0 0 ' + W + " " + H + '"><text x="2" y="12">' + hi.toFixed(0) + '</text><text x="2" y="' + (H - 6) + '">' + lo.toFixed(0) + '</text><path d="' + path + '"/>' + dots + '</svg><p class="muted">Change over ' + pts.length + " weigh-ins: " + (change > 0 ? "+" : "") + change + " lb</p>";
+    if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
+    lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+    const span = Math.max(1, daysBetween(start, end));
+    const x = (d) => L + (daysBetween(start, d) / span) * (W - L - Rt);
+    const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    let g = "";
+    for (let i = 0; i <= 3; i++) {
+      const v = lo + ((hi - lo) * i) / 3, yy = y(v).toFixed(1);
+      g += '<line class="gl" x1="' + L + '" x2="' + (W - Rt) + '" y1="' + yy + '" y2="' + yy + '"/><text x="' + (L - 4) + '" y="' + (+yy + 3) + '" text-anchor="end">' + v.toFixed(0) + "</text>";
+    }
+    const lbl = (d) => { const p = parse(d); return span > 400 ? MONTHS[p.getMonth()] + " '" + String(p.getFullYear()).slice(2) : MONTHS[p.getMonth()] + " " + p.getDate(); };
+    g += '<text x="' + L + '" y="' + (H - 6) + '">' + lbl(start) + '</text><text x="' + (W - Rt) + '" y="' + (H - 6) + '" text-anchor="end">' + lbl(end) + "</text>";
+    if (span > 20) { const mid = addDays(start, Math.round(span / 2)); g += '<text x="' + x(mid).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + lbl(mid) + "</text>"; }
+    const path = pts.map((p, i) => (i ? "L" : "M") + x(p.date).toFixed(1) + " " + y(p.lb).toFixed(1)).join(" ");
+    const dots = pts.length <= 60 ? pts.map((p) => '<circle cx="' + x(p.date).toFixed(1) + '" cy="' + y(p.lb).toFixed(1) + '" r="3"><title>' + p.lb + " lb, " + fmtDate(p.date) + "</title></circle>").join("") : "";
+    const first = pts[0], last = pts[pts.length - 1];
+    const ch = (last.lb - first.lb).toFixed(1);
+    const summary = pts.length > 1
+      ? '<div class="stats wstats"><div><b>' + first.lb + '</b><span>start</span></div><div><b>' + last.lb + '</b><span>latest</span></div><div><b class="' + (ch <= 0 ? "ok" : "bad") + '">' + (ch > 0 ? "+" : "") + ch + "</b><span>lb change</span></div><div><b>" + Math.min(...ys) + "</b><span>lowest</span></div></div>"
+      : '<p class="muted">Only one weigh-in in this time frame.</p>';
+    return h + '<svg class="wchart" viewBox="0 0 ' + W + " " + H + '">' + g + '<path d="' + path + '"/>' + dots + "</svg>" + summary;
   }
 
   function backupBanner() {
@@ -637,6 +665,7 @@
         save(); closeModal(); toast("Logged to " + MCTX.meal); break;
       }
       case "rfilter": S.recipeFilter = v; render(); break;
+      case "wRange": S.wRange = v; try { localStorage.setItem("fj_wrange", v); } catch (e) {} render(); break;
       case "calMode": S.calMode = v; render(); break;
       case "year": S.calYear += +v; render(); break;
       case "addWeight": {
