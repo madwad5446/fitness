@@ -121,7 +121,7 @@
       const id = opts[Math.floor(R() * opts.length)]; used.add(id); return id;
     };
     const sets = week < 2 ? 2 : 3;
-    const it = (id, rx) => ({ id, rx });
+    const it = (id, rx, secs) => ({ id, rx, secs: secs === undefined ? parseSecs(rx) : secs });
     const blocks = [];
     let title = TYPE_LABEL[type], note = "";
 
@@ -169,7 +169,7 @@
       ];
       const st = styles[Math.floor(R() * styles.length)];
       title = "Incline Walk: " + st.n;
-      blocks.push({ name: "Treadmill (" + (mainMin + 8) + " min)", items: [it("tmwarm", "5 min, 0-1%, 2.5-3.0 mph"), it("tmmain", st.d), it("tmcool", "3 min, flat, easy")] });
+      blocks.push({ name: "Treadmill (" + (mainMin + 8) + " min)", items: [it("tmwarm", "5 min, 0-1%, 2.5-3.0 mph"), it("tmmain", st.d, mainMin * 60), it("tmcool", "3 min, flat, easy")] });
       blocks.push({ name: "Heel and calf care (5 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(heelPool), "1-2 min"), it(pick(heelPool), "30 sec each")] });
       note = "No running. If your heel is sore today, flip the heel-sore switch and you get a seated and floor cardio session instead.";
     } else if (type === "walk" && heelSore) {
@@ -188,8 +188,8 @@
       const chosen = [];
       const pool = poses.slice();
       while (chosen.length < 7 && pool.length) chosen.push(pool.splice(Math.floor(R() * pool.length), 1)[0]);
-      blocks.push({ name: "Open (3 min)", items: [it("y_childs", "1 min"), it("y_catcow", "8 slow breaths")] });
-      blocks.push({ name: "Practice (about 18 min)", items: chosen.map((p) => it(p, "5-8 breaths, each side if one-sided")) });
+      blocks.push({ name: "Open (3 min)", items: [it("y_childs", "1 min"), it("y_catcow", "60 sec (8 slow breaths)")] });
+      blocks.push({ name: "Practice (about 18 min)", items: chosen.map((p) => it(p, "45 sec (5-8 breaths), each side if one-sided")) });
       blocks.push({ name: "Close (4 min)", items: [it("y_twist", "1 min each side"), it("y_savasana", "2-3 min")] });
       note = "No chaturanga or full push-up transitions. Bend your knees in any fold, and never force heels to the floor.";
     } else if (type === "rest") {
@@ -316,6 +316,80 @@
     return '<div class="banner" data-a="backup">' + (lb ? "Last backup was " + since + " days ago." : "You have not backed up yet.") + " Tap to back up now.</div>";
   }
 
+  // ---------- exercise timers ----------
+  function parseSecs(rx) {
+    const m = /(\d+)(?:\s*-\s*\d+)?\s*(sec|min)\b/i.exec(rx || "");
+    if (!m) return 0;
+    return +m[1] * (m[2].toLowerCase() === "min" ? 60 : 1);
+  }
+  const TIMERS = {};
+  function tLeft(t) { return t.running ? Math.max(0, (t.endAt - Date.now()) / 1000) : t.remaining; }
+  function tLabel(t) {
+    if (t.finished) return "✓ Done";
+    const left = Math.ceil(tLeft(t));
+    const txt = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    return (t.running ? "⏸ " : "▶ ") + txt;
+  }
+  function timerHtml(key, secs) {
+    const t = TIMERS[key] || { total: secs, remaining: secs, running: false };
+    const id = "t_" + key.replace(/[^a-z0-9]/gi, "_");
+    return '<div class="timer"><button class="tbtn ' + (t.running ? "run" : t.finished ? "fin" : "") + '" id="' + id + '" data-a="tToggle" data-v="' + esc(key) + '" data-s="' + secs + '">' + tLabel(t) +
+      '</button><button class="treset" data-a="tReset" data-v="' + esc(key) + '" data-s="' + secs + '" aria-label="Reset timer">↺ Reset</button></div>';
+  }
+  let actx = null, wakeLock = null, tickHandle = null;
+  function unlockAudio() {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); } catch (e) {}
+  }
+  function beep() {
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 500]);
+    if (!actx) return;
+    const now = actx.currentTime;
+    [0, 0.45, 0.9].forEach((off, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = "square"; o.frequency.value = i === 2 ? 1175 : 880;
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.exponentialRampToValueAtTime(0.4, now + off + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + (i === 2 ? 0.6 : 0.3));
+      o.connect(g).connect(actx.destination); o.start(now + off); o.stop(now + off + 0.65);
+    });
+  }
+  async function keepAwake(on) {
+    try {
+      if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => (wakeLock = null)); }
+      if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (e) {}
+  }
+  function paintTimer(key) {
+    const el = document.getElementById("t_" + key.replace(/[^a-z0-9]/gi, "_"));
+    const t = TIMERS[key];
+    if (el && t) { el.textContent = tLabel(t); el.className = "tbtn " + (t.running ? "run" : t.finished ? "fin" : ""); }
+  }
+  function tick() {
+    let any = false;
+    for (const key in TIMERS) {
+      const t = TIMERS[key];
+      if (!t.running) continue;
+      if (Date.now() >= t.endAt) { t.running = false; t.remaining = 0; t.finished = true; beep(); }
+      else any = true;
+      paintTimer(key);
+    }
+    if (!any) { clearInterval(tickHandle); tickHandle = null; keepAwake(false); }
+  }
+  function toggleTimer(key, secs) {
+    unlockAudio();
+    const t = (TIMERS[key] = TIMERS[key] || { total: secs, remaining: secs, running: false });
+    if (t.running) { t.remaining = tLeft(t); t.running = false; paintTimer(key); return; }
+    if (t.finished || t.remaining <= 0) { t.remaining = t.total; t.finished = false; }
+    for (const k in TIMERS) if (k !== key && TIMERS[k].running) { TIMERS[k].remaining = tLeft(TIMERS[k]); TIMERS[k].running = false; paintTimer(k); }
+    t.endAt = Date.now() + t.remaining * 1000; t.running = true;
+    paintTimer(key); keepAwake(true);
+    if (!tickHandle) tickHandle = setInterval(tick, 250);
+  }
+  function resetTimer(key, secs) {
+    TIMERS[key] = { total: secs, remaining: secs, running: false };
+    paintTimer(key);
+  }
+
   function viewWorkout() {
     const d = peekDay(S.date);
     const w = d.workout || {};
@@ -339,7 +413,7 @@
         const ex = EX[itm.id];
         const k = itm.id + "_" + idx++;
         const on = checks[k];
-        h += '<div class="ex ' + (on ? "done" : "") + '"><button class="ck" data-a="check" data-v="' + k + '">' + (on ? "✓" : "") + '</button><div class="exb"><div class="exn">' + esc(ex.n) + '</div><div class="rx">' + esc(itm.rx) + '</div><details><summary>How to</summary><p>' + esc(ex.c) + '</p><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(ex.n.replace(/\(.*?\)/g, "") + " exercise form") + '">Watch a demo video ↗</a></details></div></div>';
+        h += '<div class="ex ' + (on ? "done" : "") + '"><button class="ck" data-a="check" data-v="' + k + '">' + (on ? "✓" : "") + '</button><div class="exb"><div class="exn">' + esc(ex.n) + '</div><div class="rx">' + esc(itm.rx) + '</div>' + (itm.secs ? timerHtml(S.date + "|" + k + "|" + itm.secs, itm.secs) : "") + '<details><summary>How to</summary><p>' + esc(ex.c) + '</p><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(ex.n.replace(/\(.*?\)/g, "") + " exercise form") + '">Watch a demo video ↗</a></details></div></div>';
       });
     });
     h += "</div>";
@@ -691,6 +765,8 @@
         if (confirm("Erase ALL Fit Journey data on this phone? Back up first if you might want it.") && confirm("Are you sure? This cannot be undone.")) { localStorage.removeItem(KEY); load(); render(); toast("All data erased"); }
         break;
       case "closeModal": closeModal(); break;
+      case "tToggle": toggleTimer(v, +el.dataset.s); break;
+      case "tReset": resetTimer(v, +el.dataset.s); break;
     }
   });
 
@@ -724,6 +800,7 @@
   // refresh "today" when app resumes on a new day
   let lastToday = today();
   document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Object.values(TIMERS).some((t) => t.running)) { tick(); keepAwake(true); }
     if (!document.hidden && today() !== lastToday) { if (S.date === lastToday) S.date = today(); lastToday = today(); render(); }
   });
   render();
