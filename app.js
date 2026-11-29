@@ -530,6 +530,10 @@
       '<label class="switch"><input type="checkbox" id="sScreen" ' + (s.keepScreenOn !== false ? "checked" : "") + '> <span>Keep screen on while the app is open</span></label>' +
       '<label class="field">Tracking start date<input type="date" id="sStart" value="' + s.startDate + '"></label>' +
       '<button class="btn" data-a="saveSettings">Save settings</button></div>';
+    const k = aiKey();
+    h += '<div class="card"><h2>AI food estimates</h2><p class="muted">Describe any food and get calories and protein from Google Gemini\'s free tier. Needs internet and a free API key from aistudio.google.com (no credit card). The key stays on this phone and is never included in backups. Google may use free-tier requests to improve its products.</p>' +
+      '<label class="field">Gemini API key<input id="sKey" type="password" autocomplete="off" placeholder="AIza..." value="' + esc(k) + '"></label>' +
+      '<div class="row gap"><button class="btn" data-a="saveAIKey">Save key</button><button class="btn ghost" data-a="testAIKey">Test</button></div><p class="muted" id="keyStatus">' + (k ? "A key is saved." : "No key saved.") + "</p></div>";
     h += '<div class="card"><h2>Backup and transfer</h2><p class="muted">Your data is stored on this phone and survives closing the app and rebooting. Back up every couple of weeks, and before switching phones. On a new phone, install the app and tap Restore.</p>' +
       '<p>Last backup: <b>' + (s.lastBackup ? esc(fmtDate(s.lastBackup.slice(0, 10))) : "never") + "</b></p>" +
       '<button class="btn wide" data-a="backup">⬇ Back up now (save file)</button>' +
@@ -552,8 +556,13 @@
   let MCTX = {};
   function foodModal(meal) {
     MCTX = { kind: "food", meal, sel: null, qty: 1 };
-    openModal('<h2>Add to ' + esc(meal) + '</h2><input id="fq" class="search" placeholder="Search foods (e.g. eggs, brat, rice)" autocomplete="off"><div id="fres" class="results"></div>' +
-      '<details class="custom"><summary>Not listed? Add a custom food</summary>' +
+    openModal('<h2>Add to ' + esc(meal) + '</h2><input id="fq" class="search" placeholder="Search ' + FOODS.length + ' foods" autocomplete="off">' +
+      '<div class="chips scroll" id="chainChips">' + CHAINS.map((c) => '<button class="chip ' + (c === "All" ? "on" : "") + '" data-a="chain" data-v="' + esc(c) + '">' + (c === "Mine" ? "My foods" : esc(c)) + "</button>").join("") + "</div>" +
+      '<div id="fres" class="results"></div>' +
+      '<details class="custom" id="aiBox"><summary>✨ Not listed? Describe it and let AI estimate</summary>' +
+      '<textarea id="aiQ" rows="2" placeholder="e.g. 2 slices of homemade lasagna, Kwik Trip Glazer, bowl of beef stew"></textarea>' +
+      '<button class="btn wide" data-a="aiLookup">Estimate calories</button><div id="aiRes"></div></details>' +
+      '<details class="custom"><summary>Enter calories yourself</summary>' +
       '<label class="field">Name<input id="cName"></label><label class="field">Serving<input id="cServ" placeholder="e.g. 1 cup"></label>' +
       '<div class="row gap"><label class="field">Calories<input id="cCal" type="number" inputmode="numeric"></label><label class="field">Protein g<input id="cPro" type="number" inputmode="numeric"></label></div>' +
       '<label class="switch"><input type="checkbox" id="cSave" checked> <span>Save to My foods for next time</span></label><button class="btn wide" data-a="addCustomFood">Add</button></details>');
@@ -570,18 +579,98 @@
     }
     return [...seen.values()];
   }
-  function renderFoodResults(q) {
-    q = q.trim().toLowerCase();
-    let list;
-    if (!q) {
-      const rec = recentFoods();
-      list = rec.length ? rec : allFoods().slice(0, 12);
-    } else {
-      const toks = q.split(/\s+/);
-      list = allFoods().filter((f) => toks.every((t) => f[0].toLowerCase().includes(t))).slice(0, 40);
+  const norm = (x) => String(x).toLowerCase().replace(/[^a-z0-9 ]/g, "");
+  const CHAINS = ["All", "Mine", "McDonald's", "Chipotle", "Popeyes", "Culver's"];
+  // ---------- AI food estimate ----------
+  const AI_KEY = "fj_gemini_key";
+  const AI_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-lite-latest"];
+  const aiKey = () => { try { return localStorage.getItem(AI_KEY) || ""; } catch (e) { return ""; } };
+  async function callClaude(prompt) { // calls Google Gemini (free tier)
+    let saved = null; try { saved = localStorage.getItem("fj_gemini_model"); } catch (e) {}
+    const models = saved ? [saved].concat(AI_MODELS.filter((m) => m !== saved)) : AI_MODELS;
+    let lastErr = null;
+    for (const model of models) {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": aiKey() },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: AI_SYSTEM }] },
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 2048 },
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) {
+        try { localStorage.setItem("fj_gemini_model", model); } catch (e) {}
+        const parts = (((body.candidates || [])[0] || {}).content || {}).parts || [];
+        return parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
+      }
+      const msg = (body.error && body.error.message) || ("HTTP " + res.status);
+      if (res.status === 404 || (res.status === 400 && /model/i.test(msg) && !/key/i.test(msg))) { lastErr = new Error(msg); continue; }
+      if (res.status === 400 && /api key/i.test(msg) || res.status === 401 || res.status === 403) throw new Error("Google rejected the API key. Check it in Settings.");
+      if (res.status === 429) throw new Error("Free limit reached for now. Wait a minute and try again.");
+      throw new Error(msg);
     }
-    $("#fres").innerHTML = (!q && recentFoods().length ? '<div class="muted">Recent</div>' : "") +
-      (list.length ? list.map((f, i) => '<div class="res" data-a="pickFood" data-v="' + i + '"><div>' + esc(f[0]) + (f[4] ? ' <span class="tag gray">mine</span>' : "") + '<div class="muted">' + esc(f[1]) + '</div></div><b>' + f[2] + "</b></div>").join("") : '<p class="muted">No match. Add it as a custom food below.</p>');
+    throw lastErr || new Error("No Gemini model was available.");
+  }
+  const AI_SYSTEM = "You estimate nutrition for a calorie-tracking app used by an adult in Wisconsin, USA. " +
+    "Given a food description, return ONLY a JSON object, no prose, in this exact shape: " +
+    '{"items":[{"name":"short food name","serving":"portion as described, e.g. 1 slice","calories":0,"protein_g":0}],"confidence":"high|medium|low","note":"one short sentence"}. ' +
+    "If the description names several foods, return one item per food. Use the quantity the person describes; if none is given, use a typical single serving and say so in serving. " +
+    "When a restaurant or brand is named, use its published nutrition if you know it. Round calories to the nearest 5 and protein to whole grams. Never return an empty items list for a real food.";
+  async function aiLookup() {
+    const q = ($("#aiQ").value || "").trim();
+    const out = $("#aiRes");
+    if (!q) { out.innerHTML = '<p class="muted">Type a description first.</p>'; return; }
+    if (!navigator.onLine) { out.innerHTML = '<p class="bad">You are offline. AI estimates need an internet connection.</p>'; return; }
+    if (!aiKey()) { out.innerHTML = '<p class="muted">Add your free Gemini API key first: tap ✕, then ⚙ Settings → AI food estimates.</p>'; return; }
+    out.innerHTML = '<p class="muted">Estimating…</p>';
+    try {
+      const txt = await callClaude("Food eaten: " + q);
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error("Could not read the estimate. Try rewording.");
+      const j = JSON.parse(m[0]);
+      const items = (j.items || []).filter((i) => i && i.name && isFinite(i.calories));
+      if (!items.length) throw new Error("No estimate returned. Try adding more detail.");
+      MCTX.aiList = items.map((i) => [String(i.name).slice(0, 80), String(i.serving || "1 serving").slice(0, 40), Math.max(0, Math.round(+i.calories)), Math.max(0, Math.round(+i.protein_g || 0))]);
+      const total = MCTX.aiList.reduce((a, f) => a + f[2], 0);
+      out.innerHTML = '<div class="muted">AI estimate' + (j.confidence ? " · " + esc(j.confidence) + " confidence" : "") + (MCTX.aiList.length > 1 ? " · " + total + " cal total" : "") + "</div>" +
+        MCTX.aiList.map((f, i) => '<div class="res" data-a="pickAI" data-v="' + i + '"><div>' + esc(f[0]) + ' <span class="tag gray">AI</span><div class="muted">' + esc(f[1]) + " · " + f[3] + ' g protein</div></div><b>' + f[2] + "</b></div>").join("") +
+        (j.note ? '<p class="muted">' + esc(j.note) + "</p>" : "") +
+        (MCTX.aiList.length > 1 ? '<button class="btn wide green" data-a="addAllAI">Add all ' + MCTX.aiList.length + " items (" + total + " cal)</button>" : "") +
+        '<p class="muted">Tap an item to adjust the amount before adding. Estimates can be off by 10-25%.</p>';
+    } catch (e) {
+      out.innerHTML = '<p class="bad">' + esc(e.message || "Something went wrong.") + "</p>";
+    }
+  }
+  async function testAIKey() {
+    const k = $("#sKey").value.trim();
+    if (k) try { localStorage.setItem(AI_KEY, k); } catch (e) {}
+    const out = $("#keyStatus"); out.textContent = "Testing…";
+    try { const t = await callClaude("Food eaten: 1 large egg"); out.textContent = /\{/.test(t) ? "✓ Key works" : "Key works, but the reply looked odd."; }
+    catch (e) { out.textContent = "✕ " + e.message; }
+  }
+
+  function renderFoodResults(q) {
+    q = norm(q.trim());
+    const ch = MCTX.chain || "All";
+    let pool = allFoods();
+    if (ch === "Mine") pool = pool.filter((f) => f[4]);
+    else if (ch !== "All") pool = pool.filter((f) => f[0].startsWith(ch + ":"));
+    let list;
+    if (!q && ch === "All") {
+      const rec = recentFoods();
+      list = rec.length ? rec : pool.slice(0, 12);
+    } else {
+      const toks = q.split(/\s+/).filter(Boolean);
+      list = pool.filter((f) => { const n = norm(f[0] + " " + f[1]); return toks.every((t) => n.includes(t)); });
+      if (toks.length) list.sort((a, b) => (norm(a[0]).startsWith(toks[0]) ? 0 : 1) - (norm(b[0]).startsWith(toks[0]) ? 0 : 1));
+      list = list.slice(0, 80);
+    }
+    const aiQ = $("#aiQ"); if (aiQ && q) aiQ.value = $("#fq").value;
+    if (q && !list.length) { const box = $("#aiBox"); if (box) box.open = true; }
+    $("#fres").innerHTML = (!q && ch === "All" && recentFoods().length ? '<div class="muted">Recent</div>' : "") +
+      (list.length ? list.map((f, i) => '<div class="res" data-a="pickFood" data-v="' + i + '"><div>' + esc(f[0]) + (f[4] ? ' <span class="tag gray">mine</span>' : "") + '<div class="muted">' + esc(f[1]) + '</div></div><b>' + f[2] + "</b></div>").join("") : '<p class="muted">No match in the built-in list. Use the AI estimate below.</p>');
     MCTX.list = list;
   }
   function qtyPanel(name, serving, cal, p, action) {
@@ -691,8 +780,13 @@
         if (dd.rest) toast("Rest day logged (blue)"); break;
       }
       case "addFood": foodModal(v); break;
+      case "chain": {
+        MCTX.chain = v;
+        document.querySelectorAll('[data-a="chain"]').forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+        renderFoodResults($("#fq").value); break;
+      }
       case "pickFood": {
-        const f = MCTX.list[+v]; MCTX.sel = f; MCTX.qty = 1;
+        const f = MCTX.list[+v]; MCTX.sel = f; MCTX.qty = 1; MCTX.fromAI = false;
         $("#fres").innerHTML = qtyPanel(f[0], f[1], f[2], f[3], "confirmFood"); break;
       }
       case "qty": {
@@ -701,8 +795,28 @@
         const cal = MCTX.kind === "recipe" ? RECIPES[MCTX.i].cal : MCTX.sel[2];
         $("#qcal").textContent = Math.round(cal * MCTX.qty) + " cal"; break;
       }
+      case "aiLookup": aiLookup(); break;
+      case "addAllAI": {
+        const dd = d(); dd.food = dd.food || [];
+        MCTX.aiList.forEach((f) => {
+          dd.food.push({ id: uid(), meal: MCTX.meal, name: f[0], serving: f[1], qty: 1, cal: f[2], p: f[3], base: f.slice() });
+          if (!DB.customFoods.some((c) => c.name.toLowerCase() === f[0].toLowerCase() && c.serving === f[1])) DB.customFoods.unshift({ name: f[0], serving: f[1], cal: f[2], p: f[3] });
+        });
+        save(); closeModal(); render(); toast("Added " + MCTX.aiList.length + " items"); break;
+      }
+      case "pickAI": {
+        const f = MCTX.aiList[+v]; MCTX.sel = f; MCTX.qty = 1; MCTX.fromAI = true;
+        $("#aiRes").innerHTML = qtyPanel(f[0], f[1], f[2], f[3], "confirmFood") + '<label class="switch"><input type="checkbox" id="aiSave" checked> <span>Save to My foods for next time</span></label>'; break;
+      }
+      case "saveAIKey": {
+        const k = $("#sKey").value.trim();
+        try { if (k) localStorage.setItem(AI_KEY, k); else localStorage.removeItem(AI_KEY); } catch (e) {}
+        toast(k ? "API key saved on this phone" : "API key removed"); render(); break;
+      }
+      case "testAIKey": testAIKey(); break;
       case "confirmFood": {
         const f = MCTX.sel, dd = d(); dd.food = dd.food || [];
+        if (MCTX.fromAI && $("#aiSave") && $("#aiSave").checked && !DB.customFoods.some((c) => c.name.toLowerCase() === f[0].toLowerCase() && c.serving === f[1])) DB.customFoods.unshift({ name: f[0], serving: f[1], cal: f[2], p: f[3] || 0 });
         dd.food.push({ id: uid(), meal: MCTX.meal, name: f[0], serving: f[1], qty: MCTX.qty, cal: Math.round(f[2] * MCTX.qty), p: Math.round((f[3] || 0) * MCTX.qty), base: [f[0], f[1], f[2], f[3] || 0] });
         save(); closeModal(); render(); toast("Added " + f[0]); break;
       }
@@ -710,7 +824,7 @@
         const name = $("#cName").value.trim(), serving = $("#cServ").value.trim() || "1 serving", cal = Math.round(+$("#cCal").value), p = Math.round(+$("#cPro").value || 0);
         if (!name || !(cal >= 0) || $("#cCal").value === "") { alert("Enter a name and calories."); return; }
         if ($("#cSave").checked && !DB.customFoods.some((c) => c.name.toLowerCase() === name.toLowerCase())) DB.customFoods.unshift({ name, serving, cal, p });
-        MCTX.sel = [name, serving, cal, p]; MCTX.qty = 1;
+        MCTX.sel = [name, serving, cal, p]; MCTX.qty = 1; MCTX.fromAI = false;
         $("#fres").innerHTML = qtyPanel(name, serving, cal, p, "confirmFood");
         el.closest("details").open = false; save(); break;
       }
