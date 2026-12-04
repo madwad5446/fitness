@@ -480,18 +480,26 @@
     h += '<div class="months">';
     const t = today(), st = DB.settings.startDate;
     let counts = { green: 0, yellow: 0, red: 0, blue: 0 };
-    for (let m = 0; m < 12; m++) {
+    const nowD = parse(t), stD = parse(st);
+    let lastM = S.calYear < nowD.getFullYear() ? 11 : S.calYear === nowD.getFullYear() ? nowD.getMonth() : -1;
+    let firstM = S.calYear > stD.getFullYear() ? 0 : S.calYear === stD.getFullYear() ? stD.getMonth() : 12;
+    if (lastM < firstM) h += '<p class="muted center">' + (S.calYear > nowD.getFullYear() ? "This year hasn't started yet." : "No tracking in " + S.calYear + ". Tracking started " + esc(fmtDate(st)) + ".") + "</p>";
+    for (let m = lastM; m >= firstM; m--) {
       const first = new Date(S.calYear, m, 1);
       const nd = new Date(S.calYear, m + 1, 0).getDate();
       const off = first.getDay();
-      h += '<div class="month"><div class="mname">' + MONTHS[m] + '</div><div class="dow"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div><div class="grid">';
-      for (let i = 0; i < off; i++) h += "<span></span>";
+      h += '<div class="month"><div class="mname">' + ["January","February","March","April","May","June","July","August","September","October","November","December"][m] + " " + S.calYear + '</div><div class="dow"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div><div class="grid">';
+      const cells = [];
+      for (let i = 0; i < off; i++) cells.push("<span></span>");
       for (let dd = 1; dd <= nd; dd++) {
         const ds = iso(new Date(S.calYear, m, dd));
         const c = dayColor(ds, t, st);
         if (counts[c] !== undefined) counts[c]++;
-        h += '<span class="d c-' + c + (ds === t ? " today" : "") + '" data-a="openDay" data-v="' + ds + '">' + dd + "</span>";
+        cells.push('<span class="d c-' + c + (ds === t ? " today" : "") + '" data-a="openDay" data-v="' + ds + '">' + dd + "</span>");
       }
+      while (cells.length % 7) cells.push("<span></span>");
+      // newest week on top: reverse the week rows, keep Sun-Sat columns
+      for (let w = cells.length / 7 - 1; w >= 0; w--) h += cells.slice(w * 7, w * 7 + 7).join("");
       h += "</div></div>";
     }
     h += "</div>";
@@ -756,7 +764,7 @@
     const a = el.dataset.a, v = el.dataset.v;
     const d = () => day(S.date);
     switch (a) {
-      case "tab": S.tab = v; render(); window.scrollTo(0, 0); if (v === "calendar") { const t = document.querySelector(".grid .today"); if (t) t.closest(".month").scrollIntoView({ block: "center" }); } break;
+      case "tab": S.tab = v; render(); window.scrollTo(0, 0); break;
       case "day": S.date = addDays(S.date, +v); render(); break;
       case "gotoday": S.date = today(); render(); break;
       case "openDay": S.date = v; S.tab = "today"; render(); window.scrollTo(0, 0); break;
