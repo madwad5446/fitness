@@ -80,13 +80,12 @@ details a { font-size: 13px; color: var(--blue); }
 .yearnav button { border: 0; background: none; font-size: 24px; color: var(--ink); width: 40px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); justify-content: center; margin: 6px 0; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
-.months { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-@media (min-width: 520px) { .months { grid-template-columns: repeat(3, 1fr); } }
-.month { background: #fff; border-radius: 12px; padding: 8px; }
-.mname { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
-.dow, .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.dow span { font-size: 9px; color: var(--muted); text-align: center; }
-.grid span { aspect-ratio: 1; font-size: 9px; display: flex; align-items: center; justify-content: center; border-radius: 4px; }
+.months { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.month { background: #fff; border-radius: 16px; padding: 12px; }
+.mname { font-weight: 700; font-size: 17px; margin-bottom: 8px; }
+.dow, .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.dow span { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; }
+.grid span { aspect-ratio: 1; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; border-radius: 8px; }
 .c-green { background: var(--green); color: #fff; } .c-yellow { background: var(--yellow); color: #422006; }
 .c-red { background: var(--red); color: #fff; } .c-blue { background: var(--blue); color: #fff; }
 .c-gray { background: var(--gray); color: #374151; } .c-none { background: #f1f3f1; color: #a3ada6; }
@@ -124,3 +123,4 @@ nav button.on span { filter: none; opacity: 1; }
 .tbtn.run { background: var(--brand2); color: #fff; }
 .tbtn.fin { background: #dcfce7; color: #166534; }
 .treset { border: 1px solid var(--line); background: #fff; color: var(--muted); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+textarea { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; width: 100%; margin: 8px 0 0; resize: vertical; }
