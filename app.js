@@ -19,7 +19,7 @@
   function defaults() {
     return {
       v: 1,
-      settings: { calGoal: 2100, proteinGoal: 160, startDate: today(), alcoholCounts: true, keepScreenOn: true, lastBackup: null },
+      settings: { calGoal: 1800, proteinGoal: 160, startDate: today(), alcoholCounts: true, keepScreenOn: true, lastBackup: null },
       days: {}, weights: [], customFoods: [], customDrinks: [],
     };
   }
@@ -31,6 +31,12 @@
     DB.settings = Object.assign(d.settings, DB.settings);
     ["weights", "customFoods", "customDrinks"].forEach((k) => { if (!Array.isArray(DB[k])) DB[k] = []; });
     if (!DB.days) DB.days = {};
+    // v2 goal model: sedentary base goal + 100% of logged exercise (applies to all days)
+    if (!DB.settings.goalV2) {
+      if (DB.settings.calGoal === 2100) DB.settings.calGoal = 1800;
+      if (DB.settings.exercisePct == null) DB.settings.exercisePct = 100;
+      DB.settings.goalV2 = true;
+    }
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(DB)); }
@@ -47,6 +53,29 @@
   function drinkCal(d) { return (d.drinks || []).reduce((a, f) => a + f.cal, 0); }
   function drinkCount(d) { return (d.drinks || []).reduce((a, f) => a + f.qty, 0); }
   function totalCal(d) { return foodCal(d) + (DB.settings.alcoholCounts ? drinkCal(d) : 0); }
+  // ---------- calories burned (net of resting burn) ----------
+  function weightLbOn(date) {
+    const ws = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    let lb = ws.length ? ws[0].lb : 215;
+    ws.forEach((w) => { if (w.date <= date) lb = w.lb; });
+    return lb;
+  }
+  // ACSM metabolic equations; resting 3.5 ml/kg/min excluded so only exercise calories count
+  function walkBurn(min, mph, incline, lb) {
+    const kg = lb * 0.4536, v = mph * 26.8224, g = (incline || 0) / 100;
+    const vo2 = mph > 4 ? 0.2 * v + 0.9 * v * g : 0.1 * v + 1.8 * v * g;
+    return Math.max(0, Math.round((vo2 * kg / 1000) * 5 * min));
+  }
+  const metBurn = (met, min, lb) => Math.round(((met - 1) * 3.5 * lb * 0.4536 / 200) * min);
+  const isActive = (d) => !!((d.workout && d.workout.done) || (d.walks && d.walks.length));
+  function burned(d, date) {
+    let b = (d.walks || []).reduce((a, w) => a + w.cal, 0);
+    if (d.workout && d.workout.done) b += d.workout.cal != null ? d.workout.cal : buildPlan(date).burn;
+    return b;
+  }
+  const exPct = () => (DB.settings.exercisePct == null ? 100 : DB.settings.exercisePct);
+  const credit = (d, date) => Math.round((burned(d, date) * exPct()) / 100);
+  const netCal = (d, date) => totalCal(d) - credit(d, date);
   function protein(d) { return (d.food || []).reduce((a, f) => a + (f.p || 0), 0); }
 
   // ---------- workout planning ----------
@@ -64,12 +93,13 @@
       const d = peekDay(x);
       if (d.rest) restTaken = true;
       if (d.workout && d.workout.done) done[CAT[d.workout.type]]++;
+      if (d.walks && d.walks.length && !(d.workout && d.workout.done && CAT[d.workout.type] === "cardio")) done.cardio++;
     }
     const need = { strength: Math.max(0, 2 - done.strength), cardio: Math.max(0, 2 - done.cardio), yoga: Math.max(0, 2 - done.yoga) };
     const nonRest = need.strength + need.cardio + need.yoga;
     const daysLeft = 7 - daysBetween(ws, date);
     let consec = 0, y = addDays(date, -1);
-    while (peekDay(y).workout && peekDay(y).workout.done && consec < 7) { consec++; y = addDays(y, -1); }
+    while (isActive(peekDay(y)) && consec < 7) { consec++; y = addDays(y, -1); }
     const yd = peekDay(addDays(date, -1));
     const yCat = yd.workout && yd.workout.done ? CAT[yd.workout.type] : null;
 
@@ -197,7 +227,13 @@
       blocks.push({ name: "Optional gentle mobility (5-10 min)", items: [it("catcow", "1 min"), it("plantar", "30 sec x 3 each"), it("figure4", "30 sec each"), it("y_legswall", "3-5 min")] });
       note = "Recovery is when you get stronger. A relaxed walk outside is fine too.";
     }
-    return { type, title, blocks, note, heelSore };
+    const lbs = weightLbOn(date);
+    let burn = 0;
+    if (type === "strengthA" || type === "strengthB") burn = metBurn(3.5, 28, lbs);
+    else if (type === "yoga") burn = metBurn(2.5, 28, lbs);
+    else if (type === "walk" && heelSore) burn = metBurn(4, 25, lbs);
+    else if (type === "walk") { const inc = Math.min(3 + week, 8), mm = Math.min(12 + week * 2, 18); burn = walkBurn(5, 2.8, 0.5, lbs) + walkBurn(mm, 3.0, inc * 0.75, lbs) + walkBurn(3, 2.5, 0, lbs) + metBurn(2, 5, lbs); }
+    return { type, title, blocks, note, heelSore, burn };
   }
 
   // ---------- rendering helpers ----------
@@ -221,6 +257,17 @@
     return "red";
   }
 
+  // ---------- calorie summary card ----------
+  function calCard(d, date, tap) {
+    const g = DB.settings.calGoal, food = totalCal(d), cr = credit(d, date), net = food - cr, left = g - net;
+    const logged = (d.food && d.food.length) || (d.drinks && d.drinks.length);
+    return '<div class="card hero cal-hero' + (tap ? " tap" : "") + '"' + (tap ? ' data-a="tab" data-v="food"' : "") + '><div class="label">Calories' + (cr ? " (net of exercise)" : "") + '</div>' +
+      '<div class="row"><div class="big">' + net + ' <small>/ ' + g + '</small></div><div class="pill ' + (left >= 0 ? "ok" : "bad") + '">' + (left >= 0 ? left + " left" : -left + " over") + "</div></div>" +
+      bar(net, g, logged ? calClass(net) : "") +
+      '<div class="eq"><span><b>' + food + '</b> eaten' + (DB.settings.alcoholCounts && drinkCal(d) ? " (incl. " + drinkCal(d) + " alcohol)" : "") + '</span><span>− <b>' + cr + '</b> exercise</span></div>' +
+      '<div class="row sub"><span>Protein ' + protein(d) + " / " + DB.settings.proteinGoal + " g</span><span>Drinks " + drinkCount(d) + "</span></div></div>";
+  }
+
   // ---------- views ----------
   function viewToday() {
     const d = peekDay(S.date);
@@ -230,13 +277,11 @@
     let h = header("Fit Journey", true);
     h += backupBanner();
     // workout card
-    const status = d.rest ? '<span class="tag blue">Rest day logged</span>' : d.workout && d.workout.done ? '<span class="tag green">Completed</span>' : '<span class="tag gray">Not done yet</span>';
-    h += '<div class="card tap" data-a="tab" data-v="workout"><div class="row"><div><div class="label">Workout</div><div class="big">' + esc(plan.title) + "</div></div>" + status + "</div></div>";
-    // calories card
-    const left = g - tc;
-    h += '<div class="card tap" data-a="tab" data-v="food"><div class="label">Calories</div><div class="row"><div class="big">' + tc + ' <small>/ ' + g + "</small></div><div class=\"" + (left >= 0 ? "ok" : "bad") + '">' + (left >= 0 ? left + " left" : -left + " over") + "</div></div>" +
-      bar(tc, g, (d.food || d.drinks) ? calClass(tc) : "") +
-      '<div class="row sub"><span>Protein ' + protein(d) + " / " + DB.settings.proteinGoal + " g</span><span>Drinks " + dc + (dc ? " (" + drinkCal(d) + " cal)" : "") + "</span></div></div>";
+    const wm = (d.walks || []).reduce((a, w) => a + w.min, 0);
+    const status = d.workout && d.workout.done ? '<span class="tag green">Completed</span>' : wm ? '<span class="tag green">Walked ' + wm + " min</span>" : d.rest ? '<span class="tag blue">Rest day</span>' : '<span class="tag gray">Not done yet</span>';
+    const b = burned(d, S.date);
+    h += '<div class="card hero wk-hero tap" data-a="tab" data-v="workout"><div class="row"><div><div class="label">Workout</div><div class="big">' + esc(plan.title) + "</div>" + (b ? '<div class="sub">🔥 ' + b + " cal burned</div>" : "") + "</div>" + status + "</div></div>";
+    h += calCard(d, S.date, true);
     // weight quick card
     const lastW = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     h += '<div class="card"><div class="label">Weight</div><div class="row"><div class="big">' + (lastW ? lastW.lb + " <small>lb on " + esc(fmtDate(lastW.date)) + "</small>" : "<small>No weigh-ins yet</small>") +
@@ -251,14 +296,14 @@
     let ex = 0, cal = 0, dry = 0, n = 0;
     for (let x = st; x <= t; x = addDays(x, 1)) {
       n++; const d = peekDay(x);
-      if ((d.workout && d.workout.done) || d.rest) ex++;
-      if ((d.food && d.food.length) && totalCal(d) <= DB.settings.calGoal) cal++;
+      if (isActive(d) || d.rest) ex++;
+      if ((d.food && d.food.length) && netCal(d, x) <= DB.settings.calGoal) cal++;
       if (drinkCount(d) === 0) dry++;
     }
     let streak = 0;
     for (let x = t; x >= st; x = addDays(x, -1)) {
       const d = peekDay(x);
-      if ((d.workout && d.workout.done) || d.rest) streak++;
+      if (isActive(d) || d.rest) streak++;
       else if (x === t) continue;
       else break;
     }
@@ -405,7 +450,8 @@
     h += '<label class="switch"><input type="checkbox" data-a="heel" ' + (w.heelSore ? "checked" : "") + '> <span>Heel is sore today (removes standing and impact moves)</span></label>';
     h += '<div class="row gap"><button class="btn ghost" data-a="shuffle">↻ Different exercises</button></div></div>';
 
-    h += '<div class="card"><h2>' + esc(plan.title) + "</h2>" + (plan.note ? '<p class="muted">' + esc(plan.note) + "</p>" : "");
+    h += walkCard(S.date);
+    h += '<div class="card"><h2>' + esc(plan.title) + "</h2>" + '<div class="muted">🔥 about ' + plan.burn + " cal when completed</div>" + (plan.note ? '<p class="muted">' + esc(plan.note) + "</p>" : "");
     let idx = 0;
     const checks = w.checks || {};
     plan.blocks.forEach((b) => {
@@ -427,31 +473,60 @@
     return h;
   }
 
+  function walkCard(date) {
+    const d = peekDay(date), walks = d.walks || [], lb = weightLbOn(date);
+    const last = DB.lastWalk || { min: 30, mph: 3.0, incline: 5 };
+    let h = '<div class="card walk-card"><div class="row"><h2>🚶 My treadmill walks</h2>' + (walks.length ? '<span class="tag green">Counts as exercise</span>' : "") + "</div>";
+    walks.forEach((w) => {
+      h += '<div class="li"><div><div>' + w.min + " min · " + w.mph + " mph · " + w.incline + '% incline</div><div class="muted">' + (w.miles != null ? w.miles + " mi · " : "") + "logged " + esc(w.at || "") + '</div></div><div class="r"><b>🔥 ' + w.cal + '</b><button class="x" data-a="delWalk" data-v="' + w.id + '">✕</button></div></div>';
+    });
+    h += '<div class="row gap walkin"><label class="field">Minutes<input id="wkMin" type="number" inputmode="numeric" min="1" value="' + last.min + '"></label>' +
+      '<label class="field">Speed mph<input id="wkMph" type="number" inputmode="decimal" step="0.1" min="0.5" value="' + last.mph + '"></label>' +
+      '<label class="field">Incline %<input id="wkInc" type="number" inputmode="decimal" step="0.5" min="0" value="' + last.incline + '"></label></div>' +
+      '<div class="row"><span class="muted" id="wkEst">≈ ' + walkBurn(last.min, last.mph, last.incline, lb) + " cal burned</span><button class=\"btn green\" data-a=\"addWalk\">+ Log walk</button></div>" +
+      '<p class="muted">Any logged walk turns the day green on the Exercise calendar. Calories use your latest weigh-in (' + lb + " lb).</p></div>";
+    return h;
+  }
+
   const MEALS = ["Breakfast", "Lunch", "Dinner", "Snacks"];
   function viewFood() {
     const d = peekDay(S.date);
-    const tc = totalCal(d), g = DB.settings.calGoal;
     let h = header("Food and Drinks", true);
-    h += '<div class="card sticky"><div class="row"><div class="big">' + tc + " <small>/ " + g + ' cal</small></div><div class="' + (tc <= g ? "ok" : "bad") + '">' + (tc <= g ? g - tc + " left" : tc - g + " over") + "</div></div>" + bar(tc, g, (d.food || d.drinks) ? calClass(tc) : "") +
-      '<div class="row sub"><span>Protein ' + protein(d) + " g</span><span>Food " + foodCal(d) + " · Drinks " + drinkCal(d) + (DB.settings.alcoholCounts ? "" : " (not counted)") + "</span></div></div>";
+    h += calCard(d, S.date, false);
     MEALS.forEach((m) => {
       const items = (d.food || []).filter((f) => f.meal === m);
       const sub = items.reduce((a, f) => a + f.cal, 0);
-      h += '<div class="card"><div class="row"><h2>' + m + '</h2><span class="muted">' + sub + " cal</span></div>";
+      h += '<div class="card meal meal-' + m.toLowerCase() + '"><div class="row"><h2>' + m + '</h2><span class="muted">' + sub + " cal</span></div>";
       items.forEach((f) => {
-        h += '<div class="li"><div><div>' + esc(f.name) + '</div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + (f.p ? " · " + f.p + " g protein" : "") + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delFood" data-v="' + f.id + '">✕</button></div></div>';
+        h += '<div class="li edit" data-a="editFood" data-v="' + f.id + '"><div><div>' + esc(f.name) + ' <span class="pen">✎</span></div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + (f.p ? " · " + f.p + " g protein" : "") + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delFood" data-v="' + f.id + '">✕</button></div></div>';
       });
-      h += '<button class="btn ghost" data-a="addFood" data-v="' + m + '">+ Add to ' + m + "</button></div>";
+      h += '<div class="row gap"><button class="btn ghost" data-a="addFood" data-v="' + m + '">+ Add to ' + m + '</button><button class="btn ghost" data-a="photoFood" data-v="' + m + '">📷 Photo</button></div></div>';
     });
     const drinks = d.drinks || [];
-    h += '<div class="card"><div class="row"><h2>Alcohol</h2><span class="muted">' + drinkCount(d) + " drinks · " + drinkCal(d) + " cal</span></div>";
+    h += '<div class="card meal meal-alcohol"><div class="row"><h2>Alcohol</h2><span class="muted">' + drinkCount(d) + " drinks · " + drinkCal(d) + " cal</span></div>";
     drinks.forEach((f) => {
-      h += '<div class="li"><div><div>' + esc(f.name) + '</div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delDrink" data-v="' + f.id + '">✕</button></div></div>';
+      h += '<div class="li edit" data-a="editDrink" data-v="' + f.id + '"><div><div>' + esc(f.name) + ' <span class="pen">✎</span></div><div class="muted">' + fmtQty(f.qty) + " × " + esc(f.serving) + '</div></div><div class="r"><b>' + f.cal + '</b><button class="x" data-a="delDrink" data-v="' + f.id + '">✕</button></div></div>';
     });
     h += '<button class="btn ghost" data-a="addDrink">+ Add drink</button></div>';
     return h;
   }
   const fmtQty = (q) => (Math.round(q * 100) / 100).toString();
+
+  // ---------- edit a logged food or drink ----------
+  function editModal(kind, id) {
+    const d = peekDay(S.date), list = kind === "food" ? d.food || [] : d.drinks || [];
+    const f = list.find((x) => x.id === id); if (!f) return;
+    const perCal = f.base ? f.base[2] : f.qty ? f.cal / f.qty : f.cal;
+    const perP = f.base ? f.base[3] || 0 : f.qty ? (f.p || 0) / f.qty : f.p || 0;
+    MCTX = { kind: "edit", ek: kind, id, perCal, perP, meal: f.meal };
+    openModal('<h2>Edit ' + esc(f.name) + '</h2><div class="muted">' + esc(fmtDate(S.date)) + " · " + esc(f.serving) + " per serving</div>" +
+      (kind === "food" ? '<div class="chips">' + MEALS.map((m) => '<button class="chip ' + (m === f.meal ? "on" : "") + '" data-a="emeal" data-v="' + m + '">' + m + "</button>").join("") + "</div>" : "") +
+      '<div class="row gap"><label class="field">' + (kind === "food" ? "Servings" : "Drinks") + '<input id="eQty" type="number" inputmode="decimal" step="0.25" min="0" value="' + fmtQty(f.qty) + '"></label>' +
+      '<label class="field">Calories (total)<input id="eCal" type="number" inputmode="numeric" min="0" value="' + f.cal + '"></label>' +
+      (kind === "food" ? '<label class="field">Protein g<input id="eP" type="number" inputmode="numeric" min="0" value="' + (f.p || 0) + '"></label>' : "") + "</div>" +
+      '<p class="muted">Changing servings recalculates calories' + (kind === "food" ? " and protein" : "") + ". You can also type an exact calorie number.</p>" +
+      '<button class="btn wide green" data-a="saveEdit">Save changes</button><button class="btn wide red" data-a="' + (kind === "food" ? "delFood" : "delDrink") + '" data-v="' + id + '">Delete</button>');
+  }
 
   function viewRecipes() {
     let h = header("Recipes", false);
@@ -515,13 +590,13 @@
     if (ds < st || ds > t) return "none";
     const d = peekDay(ds);
     if (S.calMode === "exercise") {
-      if (d.workout && d.workout.done) return "green";
+      if (isActive(d)) return "green";
       if (d.rest) return "blue";
       return ds === t ? "pending" : "red";
     }
     if (S.calMode === "calories") {
       if (!(d.food && d.food.length) && !(d.drinks && d.drinks.length)) return ds === t ? "pending" : "gray";
-      return calClass(totalCal(d));
+      return calClass(netCal(d, ds));
     }
     const n = drinkCount(d);
     return n === 0 ? "green" : n <= 3 ? "yellow" : "red";
@@ -532,8 +607,9 @@
     let h = header("Settings and Backup", false);
     h += '<div class="card"><h2>Goals</h2>' +
       '<label class="field">Daily calorie goal<input type="number" inputmode="numeric" id="sCal" value="' + s.calGoal + '"></label>' +
-      '<p class="muted">Set for 6\'1", 215 lb, age 44, lightly active: maintenance is about 2,600-2,650, so 2,100 is about a 500 calorie daily deficit (about 1 lb per week). Lower it as your weight drops, but stay above 1,800.</p>' +
+      '<p class="muted">Base goal for 6\'1", 215 lb, age 44 on a non-exercise day: about 2,300 burned minus a 500 calorie deficit = 1,800. Logged walks and workouts are added on top each day, so exercise is never counted twice. Lower the goal by 50-75 for about every 10 lb lost, and stay above 1,700.</p>' +
       '<label class="field">Daily protein goal (g)<input type="number" inputmode="numeric" id="sPro" value="' + s.proteinGoal + '"></label>' +
+      '<label class="field">Exercise calories added back to your budget (100% recommended; estimates already exclude resting burn)<select id="sEx">' + [100, 75, 50, 0].map((p) => '<option value="' + p + '"' + (exPct() === p ? " selected" : "") + ">" + p + "%</option>").join("") + "</select></label>" +
       '<label class="switch"><input type="checkbox" id="sAlc" ' + (s.alcoholCounts ? "checked" : "") + '> <span>Alcohol calories count toward the daily total</span></label>' +
       '<label class="switch"><input type="checkbox" id="sScreen" ' + (s.keepScreenOn !== false ? "checked" : "") + '> <span>Keep screen on while the app is open</span></label>' +
       '<label class="field">Tracking start date<input type="date" id="sStart" value="' + s.startDate + '"></label>' +
@@ -593,7 +669,7 @@
   const AI_KEY = "fj_gemini_key";
   const AI_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-lite-latest"];
   const aiKey = () => { try { return localStorage.getItem(AI_KEY) || ""; } catch (e) { return ""; } };
-  async function callClaude(prompt) { // calls Google Gemini (free tier)
+  async function callClaude(prompt, extraParts) { // calls Google Gemini (free tier)
     let saved = null; try { saved = localStorage.getItem("fj_gemini_model"); } catch (e) {}
     const models = saved ? [saved].concat(AI_MODELS.filter((m) => m !== saved)) : AI_MODELS;
     let lastErr = null;
@@ -603,7 +679,7 @@
         headers: { "content-type": "application/json", "x-goog-api-key": aiKey() },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: AI_SYSTEM }] },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          contents: [{ role: "user", parts: (extraParts || []).concat([{ text: prompt }]) }],
           generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 2048 },
         }),
       });
@@ -657,6 +733,63 @@
     const out = $("#keyStatus"); out.textContent = "Testing…";
     try { const t = await callClaude("Food eaten: 1 large egg"); out.textContent = /\{/.test(t) ? "✓ Key works" : "Key works, but the reply looked odd."; }
     catch (e) { out.textContent = "✕ " + e.message; }
+  }
+
+  // ---------- photo food estimate ----------
+  function photoModal(meal) {
+    MCTX = { kind: "photo", meal };
+    openModal('<h2>📷 Photo for ' + esc(meal) + '</h2>' +
+      (aiKey() ? "" : '<p class="bad">Add your free Gemini API key first in ⚙ Settings → AI food estimates.</p>') +
+      '<label class="btn wide green photobtn">Take or choose a photo<input type="file" id="photoIn" accept="image/*" capture="environment" hidden></label>' +
+      '<textarea id="photoNote" rows="2" placeholder="Optional details: portion size, sauces, what is hidden (e.g. 8 oz steak, ranch on side)"></textarea>' +
+      '<div id="photoRes"></div>');
+  }
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const max = 1024, sc = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas"); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL("image/jpeg", 0.8));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read that photo.")); };
+      img.src = url;
+    });
+  }
+  async function photoEstimate(file) {
+    const out = $("#photoRes");
+    if (!aiKey()) { out.innerHTML = '<p class="bad">Add your free Gemini API key first in ⚙ Settings → AI food estimates.</p>'; return; }
+    if (!navigator.onLine) { out.innerHTML = '<p class="bad">You are offline. Photo estimates need an internet connection.</p>'; return; }
+    out.innerHTML = '<p class="muted">Looking at your food…</p>';
+    try {
+      const dataUrl = await shrinkImage(file);
+      MCTX.photo = dataUrl;
+      out.innerHTML = '<img class="photoprev" src="' + dataUrl + '"><p class="muted">Estimating calories…</p>';
+      const note = ($("#photoNote").value || "").trim();
+      const txt = await callClaude("Estimate the food in this photo. Identify each separate food and estimate its portion from the plate, utensils and packaging. " + (note ? "Details from the person: " + note : ""),
+        [{ inline_data: { mime_type: "image/jpeg", data: dataUrl.split(",")[1] } }]);
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error("Could not read the estimate. Try another photo.");
+      const j = JSON.parse(m[0]);
+      const items = (j.items || []).filter((i) => i && i.name && isFinite(i.calories));
+      if (!items.length) throw new Error("No food recognized. Try a clearer, closer photo.");
+      MCTX.aiList = items.map((i) => [String(i.name).slice(0, 80), String(i.serving || "1 serving").slice(0, 40), Math.max(0, Math.round(+i.calories)), Math.max(0, Math.round(+i.protein_g || 0))]);
+      renderPhotoResult(j);
+    } catch (e) {
+      out.innerHTML = (MCTX.photo ? '<img class="photoprev" src="' + MCTX.photo + '">' : "") + '<p class="bad">' + esc(e.message || "Something went wrong.") + "</p>";
+    }
+  }
+  function renderPhotoResult(j) {
+    const list = MCTX.aiList;
+    const cal = list.reduce((a, f) => a + f[2], 0), pro = list.reduce((a, f) => a + f[3], 0);
+    $("#photoRes").innerHTML = '<img class="photoprev" src="' + MCTX.photo + '">' +
+      '<div class="row"><div class="big">' + cal + ' <small>cal</small></div><div class="ok">' + pro + " g protein</div></div>" +
+      list.map((f, i) => '<div class="li"><div><div>' + esc(f[0]) + '</div><div class="muted">' + esc(f[1]) + " · " + f[3] + ' g protein</div></div><div class="r"><b>' + f[2] + '</b><button class="x" data-a="photoDrop" data-v="' + i + '" aria-label="Remove">✕</button></div></div>').join("") +
+      (j && j.note ? '<p class="muted">' + esc(j.note) + "</p>" : "") +
+      '<button class="btn wide green" data-a="photoConfirm">✓ Add to ' + esc(MCTX.meal) + " (" + cal + " cal)</button>" +
+      '<p class="muted center">AI estimate from a photo, can be off by 20-30%. Tap ✕ to drop anything it got wrong.</p>';
   }
 
   function renderFoodResults(q) {
@@ -780,6 +913,7 @@
         const t = effectiveType(S.date); const dd = d(); const w = (dd.workout = dd.workout || {});
         if (!w.type) w.type = t === "rest" ? "walk" : t;
         w.done = !w.done; dd.rest = false;
+        if (w.done) w.cal = buildPlan(S.date).burn; else delete w.cal;
         if (w.done) { const plan = buildPlan(S.date); let i = 0; w.checks = {}; plan.blocks.forEach((b) => b.items.forEach((it) => (w.checks[it.id + "_" + i++] = true))); toast("Nice work! Logged as green."); }
         save(); render(); break;
       }
@@ -804,6 +938,13 @@
         $("#qcal").textContent = Math.round(cal * MCTX.qty) + " cal"; break;
       }
       case "aiLookup": aiLookup(); break;
+      case "photoFood": photoModal(v); break;
+      case "photoDrop": MCTX.aiList.splice(+v, 1); if (MCTX.aiList.length) renderPhotoResult(null); else $("#photoRes").innerHTML = '<p class="muted">Nothing left. Take another photo.</p>'; break;
+      case "photoConfirm": {
+        const dd = d(); dd.food = dd.food || [];
+        MCTX.aiList.forEach((f) => dd.food.push({ id: uid(), meal: MCTX.meal, name: f[0], serving: f[1], qty: 1, cal: f[2], p: f[3], base: f.slice(), photo: true }));
+        save(); closeModal(); render(); toast("Added to " + MCTX.meal); break;
+      }
       case "addAllAI": {
         const dd = d(); dd.food = dd.food || [];
         MCTX.aiList.forEach((f) => {
@@ -836,7 +977,28 @@
         $("#fres").innerHTML = qtyPanel(name, serving, cal, p, "confirmFood");
         el.closest("details").open = false; save(); break;
       }
-      case "delFood": { const dd = d(); dd.food = (dd.food || []).filter((f) => f.id !== v); save(); render(); break; }
+      case "delFood": { const dd = d(); dd.food = (dd.food || []).filter((f) => f.id !== v); save(); closeModal(); render(); break; }
+      case "editFood": editModal("food", v); break;
+      case "editDrink": editModal("drink", v); break;
+      case "emeal": MCTX.meal = v; document.querySelectorAll('[data-a="emeal"]').forEach((b) => b.classList.toggle("on", b.dataset.v === v)); break;
+      case "saveEdit": {
+        const dd = d(), list = MCTX.ek === "food" ? dd.food || [] : dd.drinks || [];
+        const f = list.find((x) => x.id === MCTX.id); if (!f) { closeModal(); break; }
+        const q = parseFloat($("#eQty").value), c = parseInt($("#eCal").value, 10);
+        if (!(q >= 0) || !(c >= 0)) { alert("Enter servings and calories."); return; }
+        f.qty = q; f.cal = c;
+        if (MCTX.ek === "food") { f.p = Math.max(0, parseInt($("#eP").value, 10) || 0); f.meal = MCTX.meal; }
+        save(); closeModal(); render(); toast("Updated"); break;
+      }
+      case "addWalk": {
+        const min = parseFloat($("#wkMin").value), mph = parseFloat($("#wkMph").value), inc = parseFloat($("#wkInc").value) || 0;
+        if (!(min > 0 && min < 600) || !(mph > 0 && mph < 15) || inc < 0 || inc > 30) { alert("Enter minutes, speed (mph) and incline (%)."); return; }
+        const dd = d(); dd.walks = dd.walks || [];
+        dd.walks.push({ id: uid(), min, mph, incline: inc, miles: Math.round(min / 60 * mph * 100) / 100, cal: walkBurn(min, mph, inc, weightLbOn(S.date)), at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) });
+        DB.lastWalk = { min, mph, incline: inc }; dd.rest = false;
+        save(); render(); toast("Walk logged: day is green"); break;
+      }
+      case "delWalk": { const dd = d(); dd.walks = (dd.walks || []).filter((w) => w.id !== v); save(); render(); break; }
       case "addDrink": drinkModal(); break;
       case "pickDrink": {
         const f = MCTX.list[+v]; MCTX.sel = f; MCTX.qty = 1;
@@ -854,7 +1016,7 @@
         MCTX.sel = [name, serving, cal]; MCTX.qty = 1;
         $("#dres").innerHTML = qtyPanel(name, serving, cal, 0, "confirmDrink"); el.closest("details").open = false; break;
       }
-      case "delDrink": { const dd = d(); dd.drinks = (dd.drinks || []).filter((f) => f.id !== v); save(); render(); break; }
+      case "delDrink": { const dd = d(); dd.drinks = (dd.drinks || []).filter((f) => f.id !== v); save(); closeModal(); render(); break; }
       case "recipe": recipeModal(+v); break;
       case "rmeal": MCTX.meal = v; document.querySelectorAll('[data-a="rmeal"]').forEach((b) => b.classList.toggle("on", b.dataset.v === v)); break;
       case "logRecipe": {
@@ -879,6 +1041,7 @@
         if (cal >= 1000 && cal <= 5000) DB.settings.calGoal = cal;
         if (pro >= 0 && pro <= 400) DB.settings.proteinGoal = pro;
         DB.settings.alcoholCounts = $("#sAlc").checked;
+        DB.settings.exercisePct = parseInt($("#sEx").value, 10);
         DB.settings.keepScreenOn = $("#sScreen").checked; applyScreenOn();
         if ($("#sStart").value) DB.settings.startDate = $("#sStart").value;
         save(); render(); toast("Settings saved"); break;
@@ -896,6 +1059,15 @@
   });
 
   document.addEventListener("input", (e) => {
+    if (e.target.id === "eQty" && MCTX.kind === "edit") {
+      const q = parseFloat(e.target.value) || 0;
+      $("#eCal").value = Math.round(MCTX.perCal * q);
+      if ($("#eP")) $("#eP").value = Math.round(MCTX.perP * q);
+    }
+    if (["wkMin", "wkMph", "wkInc"].includes(e.target.id)) {
+      const est = walkBurn(parseFloat($("#wkMin").value) || 0, parseFloat($("#wkMph").value) || 0, parseFloat($("#wkInc").value) || 0, weightLbOn(S.date));
+      $("#wkEst").textContent = "≈ " + est + " cal burned";
+    }
     if (e.target.id === "fq") renderFoodResults(e.target.value);
     if (e.target.id === "dq") {
       const q = e.target.value.trim().toLowerCase();
@@ -913,6 +1085,7 @@
       const w = (day(S.date).workout = day(S.date).workout || {});
       w.heelSore = e.target.checked; w.checks = {}; save(); render();
     }
+    if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }
     if (e.target.id === "fileIn" && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ""; }
   });
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
