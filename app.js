@@ -79,45 +79,44 @@
   function protein(d) { return (d.food || []).reduce((a, f) => a + (f.p || 0), 0); }
 
   // ---------- workout planning ----------
-  const CAT = { strengthA: "strength", strengthB: "strength", walk: "cardio", yoga: "yoga" };
-  const TYPE_LABEL = { strengthA: "Strength A: Lower body + Pull", strengthB: "Strength B: Full body", walk: "Incline Walk + Heel Care", yoga: "Yoga", rest: "Rest Day" };
-  const TYPE_SHORT = { strengthA: "Strength A", strengthB: "Strength B", walk: "Walk", yoga: "Yoga", rest: "Rest" };
+  const CAT = { strengthA: "strength", strengthB: "strength", walk: "cardio", yoga: "yoga", mobility: "mobility" };
+  const TYPE_LABEL = { strengthA: "Strength A: Lower body + Pull", strengthB: "Strength B: Full body", walk: "Incline Walk + Heel Care", yoga: "Yoga", mobility: "Flexibility and Mobility", rest: "Rest Day" };
+  const TYPE_SHORT = { strengthA: "Strength A", strengthB: "Strength B", walk: "Walk", yoga: "Yoga", mobility: "Flexibility", rest: "Rest" };
 
   function weekStart(date) { const d = parse(date); const dow = (d.getDay() + 6) % 7; return addDays(date, -dow); }
 
   function suggestType(date) {
     const ws = weekStart(date);
-    const done = { strength: 0, cardio: 0, yoga: 0 };
+    const done = { strength: 0, cardio: 0, yoga: 0, mobility: 0 };
     let restTaken = false;
     for (let x = ws; x < date; x = addDays(x, 1)) {
       const d = peekDay(x);
       if (d.rest) restTaken = true;
       if (d.workout && d.workout.done) done[CAT[d.workout.type]]++;
-      if (d.walks && d.walks.length && !(d.workout && d.workout.done && CAT[d.workout.type] === "cardio")) done.cardio++;
     }
-    const need = { strength: Math.max(0, 2 - done.strength), cardio: Math.max(0, 2 - done.cardio), yoga: Math.max(0, 2 - done.yoga) };
-    const nonRest = need.strength + need.cardio + need.yoga;
+    const need = { strength: Math.max(0, 3 - done.strength), yoga: Math.max(0, 2 - done.yoga), mobility: Math.max(0, 1 - done.mobility) };
+    const nonRest = need.strength + need.yoga + need.mobility;
     const daysLeft = 7 - daysBetween(ws, date);
     let consec = 0, y = addDays(date, -1);
     while (isActive(peekDay(y)) && consec < 7) { consec++; y = addDays(y, -1); }
     const yd = peekDay(addDays(date, -1));
     const yCat = yd.workout && yd.workout.done ? CAT[yd.workout.type] : null;
 
-    if (nonRest === 0) return restTaken ? "walk" : "rest";
+    if (nonRest === 0) return restTaken ? "mobility" : "rest";
     if (!restTaken && daysLeft > nonRest && consec >= 3) return "rest";
     let cands = Object.keys(need).filter((k) => need[k] > 0);
     if (cands.length > 1 && yCat) cands = cands.filter((k) => k !== yCat);
-    const order = { strength: 3, cardio: 2, yoga: 1 };
+    const order = { strength: 3, yoga: 2, mobility: 1 };
     cands.sort((a, b) => need[b] - need[a] || order[b] - order[a]);
     const pick = cands[0];
     if (pick === "strength") return done.strength % 2 === 0 ? "strengthA" : "strengthB";
-    return pick === "cardio" ? "walk" : "yoga";
+    return pick;
   }
 
   function effectiveType(date) {
     const d = peekDay(date);
     if (d.rest) return "rest";
-    if (d.workout && d.workout.type) return d.workout.type;
+    if (d.workout && d.workout.type && (d.workout.type !== "walk" || d.workout.done)) return d.workout.type;
     if (d.viewRest) return "rest";
     return suggestType(date);
   }
@@ -150,16 +149,16 @@
       const opts = pool.filter((id) => !used.has(id));
       const id = opts[Math.floor(R() * opts.length)]; used.add(id); return id;
     };
-    const sets = week < 2 ? 2 : 3;
+    const sets = 3;
     const it = (id, rx, secs) => ({ id, rx, secs: secs === undefined ? parseSecs(rx) : secs });
     const blocks = [];
     let title = TYPE_LABEL[type], note = "";
 
-    const warmPool = ["catcow", "wallslide", "bridgewarm", "hipcircle", "openbook", "legswing"];
+    const warmPool = ["inchworm", "worldsgreatest", "squatreach", "halo", "goodmorning", "wallslide", "slbridgewarm", "birdhold"];
     const coolPool = ["doorway", "crossbody", "figure4", "childs", "hamstretch"];
-    const heelPool = ["plantar", "anklealpha", "footroll", "toecurl", "soleus", "calfstretch"];
+    const heelPool = ["anklealpha", "footroll", "soleus", "calfstretch"];
     const corePool = ["deadbug", "birddog", "plank", "sideplank", "revcrunch", "bridgemarch", "russian"];
-    const timeRx = (id, reps) => (["plank", "sideplank", "wallsit"].includes(id) ? sets + " x " + (20 + Math.min(week, 4) * 5) + " sec" : sets + " x " + reps);
+    const timeRx = (id, reps) => (["plank", "sideplank", "wallsit"].includes(id) ? sets + " x " + Math.min(30 + week * 5, 60) + " sec" : sets + " x " + reps);
 
     if (type === "strengthA" || type === "strengthB") {
       blocks.push({ name: "Warm-up (4 min)", items: [it(pick(warmPool), "60 sec"), it(pick(warmPool), "60 sec"), it(pick(warmPool), "60 sec")] });
@@ -186,15 +185,14 @@
         const c2 = pick(corePool); main.push(it(c2, timeRx(c2, "10-12")));
         note = "Push work is capped at 2 sets to protect your shoulders. Pulling volume is higher on purpose.";
       }
-      blocks.push({ name: "Main (" + sets + " rounds, rest 45-60 sec between sets)", items: main });
+      blocks.push({ name: "Main (" + sets + " rounds, rest 30-45 sec between sets)", items: main });
       blocks.push({ name: "Cool-down (4 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(coolPool), "30 sec each side")] });
-      if (week < 2) note = (note ? note + " " : "") + "First two weeks: 2 sets per exercise. It moves to 3 sets in week 3.";
     } else if (type === "walk" && !heelSore) {
-      const incline = Math.min(3 + week, 8);
-      const mainMin = Math.min(12 + week * 2, 18);
+      const incline = Math.min(5 + week, 9);
+      const mainMin = Math.min(15 + week * 2, 20);
       const styles = [
-        { n: "Steady climb", d: mainMin + " min at " + incline + "% incline, 2.8-3.2 mph" },
-        { n: "Rolling hills", d: "Repeat: 2 min at " + incline + "%, 1 min at " + Math.max(1, incline - 3) + "% for " + mainMin + " min, 2.8-3.2 mph" },
+        { n: "Steady climb", d: mainMin + " min at " + incline + "% incline, 3.0-3.4 mph" },
+        { n: "Rolling hills", d: "Repeat: 2 min at " + incline + "%, 1 min at " + Math.max(1, incline - 3) + "% for " + mainMin + " min, 3.0-3.4 mph" },
         { n: "Pyramid", d: "Raise incline 1% every 2 min up to " + incline + "%, then back down, " + mainMin + " min total" },
       ];
       const st = styles[Math.floor(R() * styles.length)];
@@ -209,7 +207,7 @@
       for (let i = 0; i < 5; i++) circ.push(it(pick(moves), "40 sec on, 20 sec off"));
       blocks.push({ name: "Warm-up", items: [it("catcow", "60 sec"), it("bridgewarm", "60 sec")] });
       blocks.push({ name: "Circuit: 3 rounds, 1 min rest between rounds (17 min)", items: circ });
-      blocks.push({ name: "Heel care", items: [it("plantar", "30 sec x 3 each"), it("footroll", "2 min"), it("anklealpha", "1 round each foot")] });
+      blocks.push({ name: "Heel care", items: [it("footroll", "2 min"), it("anklealpha", "1 round each foot")] });
       note = "Everything here is seated or lying down so your heel gets a break.";
     } else if (type === "yoga") {
       const theme = YOGA_THEMES[Math.floor(R() * YOGA_THEMES.length)];
@@ -222,17 +220,27 @@
       blocks.push({ name: "Practice (about 18 min)", items: chosen.map((p) => it(p, "45 sec (5-8 breaths), each side if one-sided")) });
       blocks.push({ name: "Close (4 min)", items: [it("y_twist", "1 min each side"), it("y_savasana", "2-3 min")] });
       note = "No chaturanga or full push-up transitions. Bend your knees in any fold, and never force heels to the floor.";
+    } else if (type === "mobility") {
+      title = "Flexibility and Mobility";
+      const flexPool = ["hip9090", "y_lowlunge", "y_halfsplit", "y_pigeon", "adductor", "quadstretch", "y_thread", "openbook", "doorway", "crossbody", "y_puppy", "y_butterfly", "hamstretch", "worldsgreatest", "y_garland", "y_sphinx"];
+      const chosen = [];
+      for (let i = 0; i < 8; i++) chosen.push(pick(flexPool));
+      blocks.push({ name: "Warm-up (3 min)", items: [it("catcow", "60 sec"), it(pick(["hipcircle", "squatreach", "halo"]), "60 sec")] });
+      blocks.push({ name: "Stretch and mobility (about 18 min)", items: chosen.map((p) => it(p, "60 sec, each side if one-sided")) });
+      blocks.push({ name: "Heel and calf care (4 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(heelPool), "1-2 min")] });
+      note = "Ease into each stretch to mild tension, never pain. Breathe slowly and relax deeper on each exhale.";
     } else if (type === "rest") {
       title = "Rest Day";
-      blocks.push({ name: "Optional gentle mobility (5-10 min)", items: [it("catcow", "1 min"), it("plantar", "30 sec x 3 each"), it("figure4", "30 sec each"), it("y_legswall", "3-5 min")] });
+      blocks.push({ name: "Optional gentle mobility (5-10 min)", items: [it("catcow", "1 min"), it("anklealpha", "1 round each foot"), it("figure4", "30 sec each"), it("y_legswall", "3-5 min")] });
       note = "Recovery is when you get stronger. A relaxed walk outside is fine too.";
     }
     const lbs = weightLbOn(date);
     let burn = 0;
-    if (type === "strengthA" || type === "strengthB") burn = metBurn(3.5, 28, lbs);
+    if (type === "strengthA" || type === "strengthB") burn = metBurn(4.5, 28, lbs);
     else if (type === "yoga") burn = metBurn(2.5, 28, lbs);
+    else if (type === "mobility") burn = metBurn(2.3, 25, lbs);
     else if (type === "walk" && heelSore) burn = metBurn(4, 25, lbs);
-    else if (type === "walk") { const inc = Math.min(3 + week, 8), mm = Math.min(12 + week * 2, 18); burn = walkBurn(5, 2.8, 0.5, lbs) + walkBurn(mm, 3.0, inc * 0.75, lbs) + walkBurn(3, 2.5, 0, lbs) + metBurn(2, 5, lbs); }
+    else if (type === "walk") { const inc = Math.min(5 + week, 9), mm = Math.min(15 + week * 2, 20); burn = walkBurn(5, 2.8, 0.5, lbs) + walkBurn(mm, 3.0, inc * 0.75, lbs) + walkBurn(3, 2.5, 0, lbs) + metBurn(2, 5, lbs); }
     return { type, title, blocks, note, heelSore, burn };
   }
 
@@ -443,10 +451,10 @@
     const sug = suggestType(S.date);
     let h = header("Workout", true);
     h += '<div class="card"><div class="label">Session type ' + (w.type || d.rest ? "" : '<span class="tag gray">suggested</span>') + '</div><div class="chips">';
-    ["strengthA", "strengthB", "walk", "yoga", "rest"].forEach((t) => {
+    ["strengthA", "strengthB", "yoga", "mobility", "rest"].forEach((t) => {
       h += '<button class="chip ' + (plan.type === t ? "on" : "") + '" data-a="setType" data-v="' + t + '">' + TYPE_SHORT[t] + (t === sug ? " ★" : "") + "</button>";
     });
-    h += '</div><p class="muted">★ = app suggestion based on this week (2 strength, 2 walk, 2 yoga, 1 floating rest day).</p>';
+    h += '</div><p class="muted">★ = app suggestion based on this week (3 strength, 2 yoga, 1 flexibility, 1 floating rest day). Log your treadmill walks separately; any walk counts as exercise.</p>';
     h += '<label class="switch"><input type="checkbox" data-a="heel" ' + (w.heelSore ? "checked" : "") + '> <span>Heel is sore today (removes standing and impact moves)</span></label>';
     h += '<div class="row gap"><button class="btn ghost" data-a="shuffle">↻ Different exercises</button></div></div>';
 
