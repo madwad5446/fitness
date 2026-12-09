@@ -326,7 +326,7 @@
     if (r === "1Y" || r === "2Y" || r === "3Y") { const n = +r[0]; return iso(new Date(t.getFullYear() - n, t.getMonth(), t.getDate())); }
     return null;
   }
-  function weightChart() {
+  function weightChart(big) {
     const all = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
     const r = S.wRange || "ALL";
     let h = '<div class="chips wr">' + W_RANGES.map(([k, l]) => '<button class="chip ' + (r === k ? "on" : "") + '" data-a="wRange" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
@@ -335,7 +335,7 @@
     const end = today() > all[all.length - 1].date ? today() : all[all.length - 1].date;
     const pts = all.filter((p) => p.date >= start && p.date <= end);
     if (!pts.length) return h + '<p class="muted">No weigh-ins in this time frame yet.</p>';
-    const W = 340, H = 170, L = 34, Rt = 10, T = 10, B = 26;
+    const W = 340, H = big ? 240 : 170, L = 34, Rt = 10, T = 10, B = 26;
     const ys = pts.map((p) => p.lb);
     let lo = Math.min(...ys), hi = Math.max(...ys);
     if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
@@ -358,7 +358,31 @@
     const summary = pts.length > 1
       ? '<div class="stats wstats"><div><b>' + first.lb + '</b><span>start</span></div><div><b>' + last.lb + '</b><span>latest</span></div><div><b class="' + (ch <= 0 ? "ok" : "bad") + '">' + (ch > 0 ? "+" : "") + ch + "</b><span>lb change</span></div><div><b>" + Math.min(...ys) + "</b><span>lowest</span></div></div>"
       : '<p class="muted">Only one weigh-in in this time frame.</p>';
-    return h + '<svg class="wchart" viewBox="0 0 ' + W + " " + H + '">' + g + '<path d="' + path + '"/>' + dots + "</svg>" + summary;
+    const labels = big && pts.length <= 14 ? pts.map((p) => '<text class="pl" x="' + x(p.date).toFixed(1) + '" y="' + (y(p.lb) - 7).toFixed(1) + '" text-anchor="middle">' + p.lb + "</text>").join("") : "";
+    return h + '<svg class="wchart' + (big ? "" : " tapchart") + '"' + (big ? "" : ' data-a="weightHistory"') + ' viewBox="0 0 ' + W + " " + H + '">' + g + '<path d="' + path + '"/>' + dots + labels + "</svg>" +
+      (big ? "" : '<p class="muted center">Tap the chart for your full weigh-in history</p>') + summary;
+  }
+
+  function weightHistoryModal() {
+    MCTX = { kind: "weight" };
+    const all = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    let h = "<h2>⚖️ Weigh-in history</h2>" + weightChart(true);
+    if (all.length >= 2) {
+      const first = all[0], last = all[all.length - 1];
+      const weeks = Math.max(1, daysBetween(first.date, last.date) / 7);
+      const rate = (last.lb - first.lb) / weeks;
+      h += '<p class="center"><b class="' + (rate <= 0 ? "ok" : "bad") + '">' + (rate > 0 ? "+" : "") + rate.toFixed(1) + " lb per week</b> <span class=\"muted\">average since your first weigh-in (" + esc(fmtDate(first.date)) + ")</span></p>";
+    }
+    h += "<h3>All weigh-ins (" + all.length + ")</h3>";
+    if (!all.length) h += '<p class="muted">No weigh-ins yet. Log one on the Today screen.</p>';
+    all.slice().reverse().forEach((w, i, arr) => {
+      const prev = arr[i + 1];
+      const ch = prev ? w.lb - prev.lb : null;
+      h += '<div class="li"><div><div><b>' + w.lb + ' lb</b></div><div class="muted">' + esc(fmtDate(w.date)) + " " + parse(w.date).getFullYear() + '</div></div><div class="r">' +
+        (ch == null ? '<span class="muted">start</span>' : '<span class="' + (ch <= 0 ? "ok" : "bad") + '">' + (ch > 0 ? "+" : "") + ch.toFixed(1) + "</span>") +
+        '<button class="x" data-a="delWeight" data-v="' + w.date + '">✕</button></div></div>';
+    });
+    openModal(h);
   }
 
   function backupBanner() {
@@ -675,35 +699,62 @@
   const CHAINS = ["All", "Mine", "McDonald's", "Chipotle", "Popeyes", "Culver's"];
   // ---------- AI food estimate ----------
   const AI_KEY = "fj_gemini_key";
-  const AI_MODELS = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-lite-latest"];
-  const aiKey = () => { try { return localStorage.getItem(AI_KEY) || ""; } catch (e) { return ""; } };
+  // Cheapest/most generous free-tier models first; Google's live model list is merged in when available.
+  const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.7-flash", "gemini-3.8-flash"];
+  const aiKey = () => { try { return (localStorage.getItem(AI_KEY) || "").trim(); } catch (e) { return ""; } };
+  let liveModels = null;
+  async function listModels() {
+    if (liveModels) return liveModels;
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": aiKey() } });
+      const body = await res.json();
+      liveModels = (body.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m) => m.name.replace("models/", ""))
+        .filter((n) => /flash/.test(n) && !/tts|live|audio|image|transcribe|embed|preview|exp/.test(n));
+      liveModels.sort((x, y) => (/lite/.test(y) ? 1 : 0) - (/lite/.test(x) ? 1 : 0));
+    } catch (e) { liveModels = []; }
+    return liveModels;
+  }
+  let lastAIModel = "";
   async function callClaude(prompt, extraParts) { // calls Google Gemini (free tier)
     let saved = null; try { saved = localStorage.getItem("fj_gemini_model"); } catch (e) {}
-    const models = saved ? [saved].concat(AI_MODELS.filter((m) => m !== saved)) : AI_MODELS;
-    let lastErr = null;
-    for (const model of models) {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": aiKey() },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: AI_SYSTEM }] },
-          contents: [{ role: "user", parts: (extraParts || []).concat([{ text: prompt }]) }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 2048 },
-        }),
-      });
-      const body = await res.json().catch(() => ({}));
+    const live = await listModels();
+    const order = [];
+    [saved].concat(AI_MODELS.filter((m) => !live.length || live.includes(m)), live).forEach((m) => { if (m && !order.includes(m)) order.push(m); });
+    const errs = [];
+    let quotaHit = false;
+    for (const model of order.slice(0, 8)) {
+      let res, body;
+      try {
+        res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": aiKey() },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: AI_SYSTEM }] },
+            contents: [{ role: "user", parts: (extraParts || []).concat([{ text: prompt }]) }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 4096 },
+          }),
+        });
+        body = await res.json().catch(() => ({}));
+      } catch (e) { throw new Error("Could not reach Google (" + e.message + "). Check your internet connection."); }
       if (res.ok) {
-        try { localStorage.setItem("fj_gemini_model", model); } catch (e) {}
         const parts = (((body.candidates || [])[0] || {}).content || {}).parts || [];
-        return parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
+        const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
+        if (!text) { errs.push(model + ": empty reply (" + (((body.candidates || [])[0] || {}).finishReason || "no text") + ")"); continue; }
+        try { localStorage.setItem("fj_gemini_model", model); } catch (e) {}
+        lastAIModel = model;
+        return text;
       }
       const msg = (body.error && body.error.message) || ("HTTP " + res.status);
-      if (res.status === 404 || (res.status === 400 && /model/i.test(msg) && !/key/i.test(msg))) { lastErr = new Error(msg); continue; }
-      if (res.status === 400 && /api key/i.test(msg) || res.status === 401 || res.status === 403) throw new Error("Google rejected the API key. Check it in Settings.");
-      if (res.status === 429) throw new Error("Free limit reached for now. Wait a minute and try again.");
-      throw new Error(msg);
+      if (/api key not valid|api_key_invalid|invalid api key/i.test(msg) || res.status === 401) throw new Error("Google says the API key is not valid. Copy it again from aistudio.google.com and paste it in Settings.");
+      if (res.status === 429) quotaHit = true;
+      errs.push(model + ": " + msg.split("\n")[0].slice(0, 160));
+      try { if (saved === model) localStorage.removeItem("fj_gemini_model"); } catch (e) {}
     }
-    throw lastErr || new Error("No Gemini model was available.");
+    const detail = errs.slice(0, 3).join(" | ");
+    if (quotaHit && errs.every((e) => /quota|exhaust|rate|limit/i.test(e))) throw new Error("Google's free limit is used up for now. Try again in a minute (daily limits reset overnight). Details: " + detail);
+    throw new Error("Gemini did not answer. Details: " + detail);
   }
   const AI_SYSTEM = "You estimate nutrition for a calorie-tracking app used by an adult in Wisconsin, USA. " +
     "Given a food description, return ONLY a JSON object, no prose, in this exact shape: " +
@@ -739,7 +790,8 @@
     const k = $("#sKey").value.trim();
     if (k) try { localStorage.setItem(AI_KEY, k); } catch (e) {}
     const out = $("#keyStatus"); out.textContent = "Testing…";
-    try { const t = await callClaude("Food eaten: 1 large egg"); out.textContent = /\{/.test(t) ? "✓ Key works" : "Key works, but the reply looked odd."; }
+    liveModels = null;
+    try { const t = await callClaude("Food eaten: 1 large egg"); out.textContent = (/\{/.test(t) ? "✓ Key works" : "Key works, but the reply looked odd.") + " (model: " + lastAIModel + ")"; }
     catch (e) { out.textContent = "✕ " + e.message; }
   }
 
@@ -1033,7 +1085,8 @@
         save(); closeModal(); toast("Logged to " + MCTX.meal); break;
       }
       case "rfilter": S.recipeFilter = v; render(); break;
-      case "wRange": S.wRange = v; try { localStorage.setItem("fj_wrange", v); } catch (e) {} render(); break;
+      case "wRange": S.wRange = v; try { localStorage.setItem("fj_wrange", v); } catch (e) {} render(); if (MCTX.kind === "weight" && $("#modal").classList.contains("show")) weightHistoryModal(); break;
+      case "weightHistory": weightHistoryModal(); break;
       case "calMode": S.calMode = v; render(); break;
       case "year": S.calYear += +v; render(); break;
       case "addWeight": {
@@ -1042,7 +1095,7 @@
         DB.weights = DB.weights.filter((w) => w.date !== S.date); DB.weights.push({ date: S.date, lb: Math.round(lb * 10) / 10 });
         save(); render(); toast("Weight logged"); break;
       }
-      case "delWeight": DB.weights = DB.weights.filter((w) => w.date !== v); save(); render(); break;
+      case "delWeight": DB.weights = DB.weights.filter((w) => w.date !== v); save(); render(); if (MCTX.kind === "weight" && $("#modal").classList.contains("show")) weightHistoryModal(); break;
       case "delCustom": DB.customFoods.splice(+v, 1); save(); render(); break;
       case "saveSettings": {
         const cal = parseInt($("#sCal").value, 10), pro = parseInt($("#sPro").value, 10);

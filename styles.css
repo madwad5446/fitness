@@ -189,3 +189,5 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .banner { background: linear-gradient(135deg, #fef3c7, #fde68a); }
 .row.gap.walkin { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .row.gap.walkin input { min-width: 0; width: 100%; }
+.tapchart { cursor: pointer; }
+.wchart text.pl { font-size: 9px; fill: var(--brand); font-weight: 700; }
