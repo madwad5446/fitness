@@ -193,3 +193,9 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .wchart text.pl { font-size: 9px; fill: var(--brand); font-weight: 700; }
 .card.monday { border-left: 5px solid var(--brand2); background: linear-gradient(180deg, #ecfdf5 0%, #fff 70%); margin-top: 6px; }
 .card.monday .big { font-size: 30px; }
+.stats.stats3 { grid-template-columns: repeat(3, 1fr); row-gap: 14px; }
+.stats b small { font-size: 13px; color: var(--muted); font-weight: 600; }
+.span3 { grid-column: 1 / -1; }
+.card h3 small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.stats b span { font-size: inherit; display: inline; color: inherit; }
+.stats b span.ok { color: var(--brand2); } .stats b span.bad { color: var(--red); }

@@ -295,16 +295,17 @@
     h += '<div class="card"><div class="label">Weight</div><div class="row"><div class="big">' + (lastW ? lastW.lb + " <small>lb on " + esc(fmtDate(lastW.date)) + "</small>" : "<small>No weigh-ins yet</small>") +
       '</div></div><div class="row gap"><input id="wIn" type="number" inputmode="decimal" step="0.1" placeholder="Weight (lb)"><button class="btn" data-a="addWeight">Log for this date</button></div>' + weightChart() + "</div>";
     // streaks
-    h += '<div class="card"><div class="label">This year</div>' + statsLine() + "</div>";
+    h += '<div class="card"><div class="label">Since you started (' + esc(fmtDate(DB.settings.startDate).replace(/^\w+, /, "")) + ')</div>' + statsLine() + "</div>";
     return h;
   }
 
   function statsLine() {
     const st = DB.settings.startDate, t = today();
-    let ex = 0, cal = 0, dry = 0, n = 0;
+    let ex = 0, cal = 0, dry = 0, n = 0, run = 0, longest = 0;
     for (let x = st; x <= t; x = addDays(x, 1)) {
       n++; const d = peekDay(x);
-      if (isActive(d) || d.rest) ex++;
+      const ok = isActive(d) || d.rest;
+      if (ok) { ex++; run++; longest = Math.max(longest, run); } else if (x !== t) run = 0;
       if ((d.food && d.food.length) && netCal(d, x) <= DB.settings.calGoal) cal++;
       if (drinkCount(d) === 0) dry++;
     }
@@ -315,7 +316,42 @@
       else if (x === t) continue;
       else break;
     }
-    return '<div class="stats"><div><b>' + streak + "</b><span>day workout streak</span></div><div><b>" + ex + "/" + n + "</b><span>active or rest days</span></div><div><b>" + cal + "</b><span>days under calorie goal</span></div><div><b>" + dry + "</b><span>alcohol-free days</span></div></div>";
+    const of = (v) => v + '<small> / ' + n + "</small>";
+    return '<div class="stats stats3">' +
+      stat(n, "total days") +
+      stat(streak, "current workout streak") +
+      stat(longest, "longest workout streak") +
+      "<div><b>" + of(ex) + "</b><span>exercise days (incl. rest)</span></div>" +
+      "<div><b>" + of(cal) + "</b><span>days under calorie goal</span></div>" +
+      "<div><b>" + of(dry) + "</b><span>alcohol-free days</span></div></div>" + extraStats(st, t);
+  }
+  function extraStats(st, t) {
+    // weight
+    const ws = DB.weights.filter((w) => w.date >= st).sort((a, b) => (a.date < b.date ? -1 : 1));
+    let wHtml = "";
+    if (ws.length >= 2) {
+      const lost = ws[0].lb - ws[ws.length - 1].lb;
+      const wk = lost / Math.max(1, daysBetween(ws[0].date, ws[ws.length - 1].date) / 7);
+      wHtml = stat('<span class="' + (lost >= 0 ? "ok" : "bad") + '">' + (lost >= 0 ? "−" : "+") + Math.abs(lost).toFixed(1) + "</span>", "lb " + (lost >= 0 ? "lost" : "gained")) +
+        stat((wk >= 0 ? "−" : "+") + Math.abs(wk).toFixed(1), "lb per week (avg)") + stat(ws[ws.length - 1].lb, "latest weight");
+    } else wHtml = '<p class="muted span3">Log two weigh-ins to see weight progress.</p>';
+    // nutrition and activity
+    let logged = 0, eaten = 0, net = 0, prot = 0, miles = 0, mins = 0, burn = 0;
+    for (let x = st; x <= t; x = addDays(x, 1)) {
+      const d = peekDay(x);
+      (d.walks || []).forEach((w) => { miles += w.miles || 0; mins += w.min || 0; });
+      burn += burned(d, x);
+      if (d.food && d.food.length && x < t) { logged++; eaten += totalCal(d); net += netCal(d, x); prot += protein(d); }
+    }
+    const avg = (v) => (logged ? Math.round(v / logged) : 0);
+    const pAvg = avg(prot), pGoal = DB.settings.proteinGoal;
+    const nHtml = logged
+      ? stat(avg(eaten).toLocaleString(), "avg calories eaten / day") + stat(avg(net).toLocaleString() + '<small> / ' + DB.settings.calGoal.toLocaleString() + "</small>", "avg net calories / day") +
+        stat('<span class="' + (pAvg >= pGoal * 0.9 ? "ok" : "bad") + '">' + pAvg + '</span><small> / ' + pGoal + " g</small>", "avg protein / day")
+      : '<p class="muted span3">Averages appear after your first full day of logging.</p>';
+    const hrs = Math.floor(mins / 60), mm = Math.round(mins % 60);
+    const aHtml = stat(miles.toFixed(1), "miles walked") + stat((hrs ? hrs + "h " : "") + mm + "m", "walking time") + stat(burn.toLocaleString(), "exercise calories burned");
+    return '<h3>Weight</h3><div class="stats stats3">' + wHtml + '</div><h3>Nutrition <small class="muted">(completed days)</small></h3><div class="stats stats3">' + nHtml + '</div><h3>Activity</h3><div class="stats stats3">' + aHtml + "</div>";
   }
 
   const W_RANGES = [["MTD", "MTD"], ["YTD", "YTD"], ["1Y", "1 yr"], ["2Y", "2 yr"], ["3Y", "3 yr"], ["ALL", "All"]];
