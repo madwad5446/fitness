@@ -1,6 +1,6 @@
 // Fit Journey service worker: makes the app work offline.
 // Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = "fj-v18";
+const VERSION = "fj-v20";
 const FILES = ["./", "index.html", "styles.css", "foods.js", "data.js", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 self.addEventListener("install", (e) => {

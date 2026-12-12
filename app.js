@@ -315,7 +315,7 @@
       else if (x === t) continue;
       else break;
     }
-    return '<div class="stats"><div><b>' + streak + "</b><span>day workout streak</span></div><div><b>" + ex + "/" + n + "</b><span>active or rest days</span></div><div><b>" + cal + "</b><span>days under goal</span></div><div><b>" + dry + "</b><span>alcohol-free days</span></div></div>";
+    return '<div class="stats"><div><b>' + streak + "</b><span>day workout streak</span></div><div><b>" + ex + "/" + n + "</b><span>active or rest days</span></div><div><b>" + cal + "</b><span>days under calorie goal</span></div><div><b>" + dry + "</b><span>alcohol-free days</span></div></div>";
   }
 
   const W_RANGES = [["MTD", "MTD"], ["YTD", "YTD"], ["1Y", "1 yr"], ["2Y", "2 yr"], ["3Y", "3 yr"], ["ALL", "All"]];
@@ -335,7 +335,7 @@
     const end = today() > all[all.length - 1].date ? today() : all[all.length - 1].date;
     const pts = all.filter((p) => p.date >= start && p.date <= end);
     if (!pts.length) return h + '<p class="muted">No weigh-ins in this time frame yet.</p>';
-    const W = 340, H = big ? 240 : 170, L = 34, Rt = 10, T = 10, B = 26;
+    const W = 340, H = big ? 250 : 170, L = 34, Rt = big ? 18 : 10, T = big ? 20 : 10, B = 26;
     const ys = pts.map((p) => p.lb);
     let lo = Math.min(...ys), hi = Math.max(...ys);
     if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
@@ -358,15 +358,47 @@
     const summary = pts.length > 1
       ? '<div class="stats wstats"><div><b>' + first.lb + '</b><span>start</span></div><div><b>' + last.lb + '</b><span>latest</span></div><div><b class="' + (ch <= 0 ? "ok" : "bad") + '">' + (ch > 0 ? "+" : "") + ch + "</b><span>lb change</span></div><div><b>" + Math.min(...ys) + "</b><span>lowest</span></div></div>"
       : '<p class="muted">Only one weigh-in in this time frame.</p>';
-    const labels = big && pts.length <= 14 ? pts.map((p) => '<text class="pl" x="' + x(p.date).toFixed(1) + '" y="' + (y(p.lb) - 7).toFixed(1) + '" text-anchor="middle">' + p.lb + "</text>").join("") : "";
+    const labels = big && pts.length <= 14 ? pts.map((p) => '<text class="pl" x="' + Math.min(W - 14, Math.max(L + 14, x(p.date))).toFixed(1) + '" y="' + (y(p.lb) - 7).toFixed(1) + '" text-anchor="middle">' + p.lb + "</text>").join("") : "";
     return h + '<svg class="wchart' + (big ? "" : " tapchart") + '"' + (big ? "" : ' data-a="weightHistory"') + ' viewBox="0 0 ' + W + " " + H + '">' + g + '<path d="' + path + '"/>' + dots + labels + "</svg>" +
       (big ? "" : '<p class="muted center">Tap the chart for your full weigh-in history</p>') + summary;
+  }
+
+  // Monday-to-Monday tracking
+  function mondayBefore(date) { // most recent Monday strictly before date
+    let d = addDays(date, -1);
+    while (parse(d).getDay() !== 1) d = addDays(d, -1);
+    return d;
+  }
+  function weightOnOrBefore(all, date) { let r = null; all.forEach((w) => { if (w.date <= date) r = w; }); return r; }
+  function mondayCard(all) {
+    if (all.length < 2) return "";
+    const last = all[all.length - 1];
+    const mon = mondayBefore(last.date);
+    const ref = weightOnOrBefore(all, mon);
+    let h = '<div class="card monday"><div class="label">Since Monday</div>';
+    if (!ref || ref.date === last.date) h += '<p class="muted">No weigh-in on or before ' + esc(fmtDate(mon)) + " to compare yet.</p>";
+    else {
+      const ch = last.lb - ref.lb;
+      h += '<div class="row"><div class="big ' + (ch <= 0 ? "ok" : "bad") + '">' + (ch > 0 ? "+" : "") + ch.toFixed(1) + ' lb</div><div class="muted r">' + ref.lb + " → " + last.lb + "</div></div>" +
+        '<div class="muted">' + (ch <= 0 ? "Lost" : "Gained") + " since " + (ref.date === mon ? esc(fmtDate(mon)) : esc(fmtDate(ref.date)) + " (no weigh-in on " + esc(fmtDate(mon)) + ")") + ", through " + esc(fmtDate(last.date)) + "</div>";
+    }
+    // Monday-to-Monday history
+    const mondays = all.filter((w) => parse(w.date).getDay() === 1);
+    if (mondays.length >= 2) {
+      h += '<h3>Monday to Monday</h3>';
+      mondays.slice().reverse().forEach((w, i, arr) => {
+        const prev = arr[i + 1]; if (!prev) return;
+        const c = w.lb - prev.lb;
+        h += '<div class="li"><div>' + esc(fmtDate(prev.date)) + " → " + esc(fmtDate(w.date)) + '</div><div class="r"><b class="' + (c <= 0 ? "ok" : "bad") + '">' + (c > 0 ? "+" : "") + c.toFixed(1) + " lb</b></div></div>";
+      });
+    }
+    return h + "</div>";
   }
 
   function weightHistoryModal() {
     MCTX = { kind: "weight" };
     const all = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
-    let h = "<h2>⚖️ Weigh-in history</h2>" + weightChart(true);
+    let h = "<h2>⚖️ Weigh-in history</h2>" + mondayCard(all) + weightChart(true);
     if (all.length >= 2) {
       const first = all[0], last = all[all.length - 1];
       const weeks = Math.max(1, daysBetween(first.date, last.date) / 7);
