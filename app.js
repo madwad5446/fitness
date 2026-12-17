@@ -50,7 +50,7 @@
   const peekDay = (date) => DB.days[date] || {};
 
   // ---------- UI state ----------
-  const S = { wRange: (function () { try { return localStorage.getItem("fj_wrange") || "ALL"; } catch (e) { return "ALL"; } })(), tab: "today", date: today(), calMode: "exercise", calYear: new Date().getFullYear(), sRange: (function () { try { return localStorage.getItem("fj_srange") || "start"; } catch (e) { return "start"; } })(), trMode: "exercise", recipeFilter: "All", recipeQ: "", rf: { pro: "All", meth: "All", meal: "All", keto: false }, rShow: 40 };
+  const S = { wRange: (function () { try { return localStorage.getItem("fj_wrange") || "ALL"; } catch (e) { return "ALL"; } })(), tab: "today", date: today(), calMode: "exercise", calYear: new Date().getFullYear(), sRange: (function () { try { return localStorage.getItem("fj_srange") || "start"; } catch (e) { return "start"; } })(), trMode: "exercise", recipeFilter: "All", recipeQ: "", rf: { pro: "All", meth: "All", meal: "All", diet: "Any" }, planShuffle: 0, pantryQ: "", rShow: 40 };
 
   // ---------- totals ----------
   function foodCal(d) { return (d.food || []).reduce((a, f) => a + f.cal, 0); }
@@ -80,6 +80,8 @@
   const exPct = () => (DB.settings.exercisePct == null ? 100 : DB.settings.exercisePct);
   const credit = (d, date) => Math.round((burned(d, date) * exPct()) / 100);
   const netCal = (d, date) => totalCal(d) - credit(d, date);
+  const waterGoal = () => DB.settings.waterGoal || 64;
+  const waterOz = (d) => +d.water || 0;
   function protein(d) { return (d.food || []).reduce((a, f) => a + (f.p || 0), 0); }
 
   // ---------- workout planning ----------
@@ -382,6 +384,15 @@
       "<div><b>" + of(cal) + "</b><span>days under calorie goal</span></div>" +
       "<div><b>" + of(dry) + "</b><span>alcohol-free days</span></div></div>" + extraStats(st, t);
   }
+  function habitStats(st, t) {
+    let n = 0, wDays = 0, oz = 0, logged = 0, sp = 0;
+    for (let x = st; x <= t; x = addDays(x, 1)) {
+      const d = peekDay(x), w = waterOz(d); n++;
+      if (w) { logged++; oz += w; } if (w >= waterGoal()) wDays++; if (d.supp) sp++;
+    }
+    if (!logged && !sp) return "";
+    return '<h3>Water and supplements</h3><div class="stats stats3">' + stat(wDays + "/" + n, "days water goal met") + stat(logged ? Math.round(oz / logged) + " oz" : "-", "avg water (days logged)") + stat(sp + "/" + n, "supplement days") + "</div>";
+  }
   function extraStats(st, t) {
     // weight
     const sorted = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -410,7 +421,7 @@
       : '<p class="muted span3">Averages appear after your first full day of logging.</p>';
     const hrs = Math.floor(mins / 60), mm = Math.round(mins % 60);
     const aHtml = stat(miles.toFixed(1), "miles walked") + stat((hrs ? hrs + "h " : "") + mm + "m", "walking time") + stat(burn.toLocaleString(), "exercise calories burned");
-    return '<h3>Weight</h3><div class="stats stats3">' + wHtml + '</div><h3>Nutrition <small class="muted">(completed days)</small></h3><div class="stats stats3">' + nHtml + '</div><h3>Activity</h3><div class="stats stats3">' + aHtml + "</div>";
+    return '<h3>Weight</h3><div class="stats stats3">' + wHtml + '</div><h3>Nutrition <small class="muted">(completed days)</small></h3><div class="stats stats3">' + nHtml + '</div><h3>Activity</h3><div class="stats stats3">' + aHtml + "</div>" + habitStats(st, t);
   }
 
   const W_RANGES = [["MTD", "MTD"], ["YTD", "YTD"], ["1Y", "1 yr"], ["2Y", "2 yr"], ["3Y", "3 yr"], ["ALL", "All"]];
@@ -656,6 +667,8 @@
     const d = peekDay(S.date);
     let h = header("Food and Drinks", true);
     h += calCard(d, S.date, false);
+    h += habitsCard(d);
+    h += '<div class="row gap planbtns"><button class="btn plan" data-a="mealPlan">📋 Meal plan</button><button class="btn plan alt" data-a="pantry">🥕 What can I make?</button></div>';
     MEALS.forEach((m) => {
       const items = (d.food || []).filter((f) => f.meal === m);
       const sub = items.reduce((a, f) => a + f.cal, 0);
@@ -672,6 +685,17 @@
     });
     h += '<button class="btn ghost" data-a="addDrink">+ Add drink</button></div>';
     return h;
+  }
+  function habitsCard(d) {
+    const w = waterOz(d), g = waterGoal(), pct = Math.min(100, Math.round((w / g) * 100));
+    const cups = Math.round(g / 8), filled = Math.min(cups, Math.floor(w / 8));
+    let glasses = ""; for (let i = 0; i < cups; i++) glasses += '<span class="glass' + (i < filled ? " full" : "") + '"></span>';
+    return '<div class="card habits"><div class="row"><h2>💧 Water</h2><span class="wnum"><b>' + w + "</b> / " + g + " oz</span></div>" +
+      '<div class="glasses">' + glasses + "</div>" +
+      '<div class="bar"><div class="fill water" style="width:' + pct + '%"></div></div>' +
+      (w >= g ? '<div class="ok small center">Goal reached! 🎉</div>' : '<div class="muted small center">' + (g - w) + " oz to go</div>") +
+      '<div class="wbtns"><button class="btn ghost" data-a="water" data-v="-8">− 8</button><button class="btn wbtn" data-a="water" data-v="8">+ 8 oz</button><button class="btn wbtn" data-a="water" data-v="16">+ 16 oz</button><button class="btn wbtn" data-a="water" data-v="24">+ 24 oz</button></div>' +
+      '<div class="suppRow' + (d.supp ? " on" : "") + '" data-a="supp"><span class="scheck">' + (d.supp ? "✓" : "") + '</span><div><b>💊 Supplements / vitamins</b><div class="muted small">' + (d.supp ? "Taken today. Tap to undo." : "Tap when you have taken them today.") + "</div></div></div></div>";
   }
   const fmtQty = (q) => (Math.round(q * 100) / 100).toString();
 
@@ -694,12 +718,31 @@
   const R_PRO = ["All", "Chicken", "Beef", "Pork", "Turkey", "Fish & Seafood", "Eggs", "Vegetarian", "Vegan"];
   const R_METH = ["All", "Stovetop", "Oven", "Slow Cooker", "Blackstone", "Grill", "Air Fryer", "Instant Pot", "Smoker", "Microwave", "No-cook"];
   const R_MEAL = ["All", "Breakfast", "Lunch", "Dinner", "Snack", "Appetizer"];
+  const DIETS = [["Any", "No restriction"], ["keto", "Keto"], ["lowcarb", "Low-carb (20 g net carbs or less)"], ["hiPro", "High-protein (30 g+)"], ["gluten", "Gluten-free (celiac)"], ["dairy", "Dairy-free (lactose intolerance)"], ["egg", "Egg-free"], ["nut", "Nut-free (peanut and tree nut)"], ["shellfish", "Shellfish-free"], ["fish", "Fish-free"], ["soy", "Soy-free"]];
+  const DIET_NOTE = { gluten: "Use certified gluten-free broth, seasonings and corn tortillas, and check labels for cross-contact.", dairy: "Butter and whey are excluded. Lactose-free milk or plant milk works in any recipe that calls for milk.", nut: "Check labels on sauces, granola and chocolate for nut warnings.", soy: "Soy sauce, teriyaki, tofu and edamame are excluded." };
+  function dietOk(r, k) {
+    if (!k || k === "Any") return true;
+    if (k === "keto") return !!r.keto;
+    if (k === "lowcarb") return !!r.lowcarb;
+    if (k === "hiPro") return !!r.hiPro;
+    return !!(r.free && r.free[k]);
+  }
+  function dietTags(r) {
+    const out = [];
+    if (r.keto) out.push("Keto");
+    if (r.free) { if (r.free.gluten) out.push("Gluten-free"); if (r.free.dairy) out.push("Dairy-free"); if (r.free.egg) out.push("Egg-free"); if (r.free.nut) out.push("Nut-free"); if (r.free.soy) out.push("Soy-free"); }
+    if (r.hiPro) out.push("High-protein");
+    return out;
+  }
+  function dietSelect(id) {
+    return '<select id="' + id + '" class="rsel">' + DIETS.map(([k, l]) => '<option value="' + k + '"' + (S.rf.diet === k ? " selected" : "") + ">" + l + "</option>").join("") + "</select>";
+  }
   function recipeMatches(r) {
     const f = S.rf;
     if (f.pro === "Vegetarian" ? !r.veg : f.pro === "Vegan" ? !r.vegan : f.pro !== "All" && r.cat !== f.pro) return false;
     if (f.meth !== "All" && !r.m.includes(f.meth)) return false;
     if (f.meal !== "All" && !(r.meal || []).includes(f.meal)) return false;
-    if (f.keto && !r.keto) return false;
+    if (!dietOk(r, f.diet)) return false;
     const q = S.recipeQ.trim().toLowerCase();
     if (q && !q.split(/\s+/).every((t) => (r.name + " " + r.ing.join(" ")).toLowerCase().includes(t))) return false;
     return true;
@@ -715,8 +758,9 @@
     let h = header("Recipes", false);
     const sel = (id, list, val) => '<select id="' + id + '" class="rsel">' + list.map((o) => '<option' + (o === val ? " selected" : "") + ">" + o + "</option>").join("") + "</select>";
     h += '<div class="rfilters"><label>Protein' + sel("rfPro", R_PRO, S.rf.pro) + '</label><label>Method' + sel("rfMeth", R_METH, S.rf.meth) + '</label><label>Meal' + sel("rfMeal", R_MEAL, S.rf.meal) + '</label>' +
-      '<label class="ketobox"><input type="checkbox" id="rfKeto"' + (S.rf.keto ? " checked" : "") + '> Keto only</label></div>';
+      '<label>Dietary' + dietSelect("rfDiet") + '</label></div>';
     h += '<input id="rq" class="search" placeholder="Search 500 recipes or ingredients" value="' + esc(S.recipeQ) + '">';
+    if (DIET_NOTE[S.rf.diet]) h += '<div class="dietnote">' + esc(DIET_NOTE[S.rf.diet]) + "</div>";
     const list = [];
     RECIPES.forEach((r, i) => { if (recipeMatches(r)) list.push(i); });
     h += '<div class="muted rcount">' + list.length + " recipe" + (list.length === 1 ? "" : "s") + (list.length ? " · tap + to log 1 serving" : "") + "</div>";
@@ -724,7 +768,7 @@
     list.slice(0, S.rShow).forEach((i) => {
       const r = RECIPES[i];
       const tags = r.m.map((m) => '<span class="tag ' + (m === "Blackstone" ? "dark" : "gray") + '">' + m + "</span>").join("") +
-        (r.keto ? '<span class="tag keto">Keto</span>' : "") + (r.vegan ? '<span class="tag green">Vegan</span>' : r.veg ? '<span class="tag green">Vegetarian</span>' : "");
+        (r.keto ? '<span class="tag keto">Keto</span>' : "") + (S.rf.diet !== "Any" && S.rf.diet !== "keto" && dietOk(r, S.rf.diet) ? '<span class="tag keto">' + esc(DIETS.find((x) => x[0] === S.rf.diet)[1].replace(/ \(.*/, "")) + "</span>" : "") + (r.vegan ? '<span class="tag green">Vegan</span>' : r.veg ? '<span class="tag green">Vegetarian</span>' : "");
       h += '<div class="card rcard"><div class="tap rbody" data-a="recipe" data-v="' + i + '"><div class="exn">' + esc(r.name) + '</div><div class="row sub"><span>' + r.cal + " cal · " + r.p + " g protein" + (r.nc != null ? " · " + r.nc + " g net carbs" : "") + "</span><span>" + esc(r.time) + '</span></div><div class="tags">' + tags + '</div></div><button class="rlog" data-a="quickRecipe" data-v="' + i + '" aria-label="Log 1 serving">+</button></div>';
     });
     if (list.length > S.rShow) h += '<button class="btn wide ghost" data-a="rMore">Show more (' + (list.length - S.rShow) + " left)</button>";
@@ -751,6 +795,12 @@
     const logS = tiers("Healthy habits", "log", "📝", [7, 30, 100], (n) => n + "-Day Logging Streak", (n) => "Log food " + n + " days in a row", "days");
     const monA = tiers("Healthy habits", "mon", "📅", [4, 12, 26, 52], (n) => n + " Monday Weigh-Ins", (n) => "Weigh in on " + n + " Mondays", "");
     const pwA = tiers("Healthy habits", "pw", "🏆", [1, 4, 12], (n) => n === 1 ? "Perfect Week" : n + " Perfect Weeks", (n) => "Mon-Sun weeks with every day exercised (or rest) and every day on calorie target: " + n, "");
+    const waS = tiers("Hydration", "wa", "💧", [3, 7, 14, 30, 60, 90, 180, 365], (n) => n + "-Day Hydration Streak", (n) => "Hit your water goal " + n + " days in a row", "days");
+    const waD = tiers("Hydration", "wad", "🥤", [1, 10, 50, 100], (n) => n === 1 ? "First Water Goal" : n + " Water Goal Days", (n) => "Hit your water goal on " + n + " day" + (n === 1 ? "" : "s"), "days");
+    const gal = tiers("Hydration", "gal", "🌊", [10, 50, 100, 250], (n) => n + " Gallons", (n) => "Drink " + n + " gallons of water in total", "gal");
+    const spS = tiers("Supplements", "sp", "💊", [3, 7, 14, 30, 60, 90, 180, 365], (n) => n + "-Day Vitamin Streak", (n) => "Take your supplements " + n + " days in a row", "days");
+    const spD = tiers("Supplements", "spd", "✅", [30, 100, 250], (n) => n + " Vitamin Days", (n) => "Take your supplements on " + n + " days in total", "days");
+    let waRun = 0, waDays = 0, oz = 0, spRun = 0, spDays = 0;
     const hit = (list, v, date) => list.forEach((a) => { a.val = Math.max(a.val, v); if (!a.date && v >= a.target) a.date = date; });
     let exRun = 0, missWeek = null, calRun = 0, dryRun = 0, logRun = 0, wo = 0, yo = 0, burnT = 0, miles = 0, pro = 0, mons = 0, pw = 0, wkPerfect = true;
     for (let x = st; x <= t; x = addDays(x, 1)) {
@@ -776,6 +826,11 @@
       if (!((isActive(d) || d.rest) && onCal)) wkPerfect = false;
       if ((parse(x).getDay() + 6) % 7 === 6 && !isT && wkPerfect && daysBetween(st, x) >= 6) pw++;
       hit(pwA, pw, x);
+      const wo2 = waterOz(d); oz += wo2;
+      if (wo2 >= waterGoal()) { waRun++; waDays++; } else if (!isT) waRun = 0;
+      hit(waS, waRun, x); hit(waD, waDays, x); hit(gal, Math.round((oz / 128) * 10) / 10, x);
+      if (d.supp) { spRun++; spDays++; } else if (!isT) spRun = 0;
+      hit(spS, spRun, x); hit(spD, spDays, x);
     }
     const ws = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
     if (ws.length) {
@@ -819,18 +874,21 @@
 
   function viewCalendar() {
     let h = header("Tracker", false);
-    h += '<div class="seg">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
+    h += '<div class="seg seg6">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
     if (S.calMode === "awards") return h + viewAwards();
     h += '<div class="yearnav"><button data-a="year" data-v="-1">‹</button><b>' + S.calYear + '</b><button data-a="year" data-v="1">›</button></div>';
     const legend = {
       exercise: [["green", "Exercised"], ["blue", "Rest day"], ["red", "Missed"], ["none", "Before start / future"]],
       calories: [["green", "At or under " + DB.settings.calGoal], ["yellow", "1-200 over"], ["red", "201+ over"], ["gray", "Nothing logged"]],
       drinks: [["green", "0 drinks"], ["yellow", "1-3 drinks"], ["red", "4+ drinks"]],
+      water: [["green", "Goal met (" + waterGoal() + " oz)"], ["yellow", "Half or more"], ["red", "Under half"], ["gray", "None logged"]],
+      supp: [["green", "Taken"], ["gray", "Not taken"]],
     }[S.calMode];
     h += '<div class="legend">' + legend.map(([c, l]) => '<span><i class="c-' + c + '"></i>' + esc(l) + "</span>").join("") + "</div>";
     h += '<div class="months">';
     const t = today(), st = DB.settings.startDate;
-    let counts = { green: 0, yellow: 0, red: 0, blue: 0 };
+    S.habitStart = Object.keys(DB.days).filter((k) => (S.calMode === "water" ? waterOz(DB.days[k]) > 0 : DB.days[k].supp)).sort()[0] || t;
+    let counts = { green: 0, yellow: 0, red: 0, blue: 0, gray: 0 };
     const nowD = parse(t), stD = parse(st);
     let lastM = S.calYear < nowD.getFullYear() ? 11 : S.calYear === nowD.getFullYear() ? nowD.getMonth() : -1;
     let firstM = S.calYear > stD.getFullYear() ? 0 : S.calYear === stD.getFullYear() ? stD.getMonth() : 12;
@@ -856,6 +914,8 @@
     h += "</div>";
     h += '<div class="card"><div class="stats">' +
       (S.calMode === "exercise" ? stat(counts.green, "exercise days") + stat(counts.blue, "rest days") + stat(counts.red, "missed")
+        : S.calMode === "water" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
+        : S.calMode === "supp" ? stat(counts.green, "days taken") + stat(counts.gray, "days missed") + stat(counts.green + counts.gray ? Math.round((counts.green / (counts.green + counts.gray)) * 100) + "%" : "-", "consistency")
         : stat(counts.green, "green") + stat(counts.yellow, "yellow") + stat(counts.red, "red")) + "</div></div>";
     h += '<p class="muted center">Tap any day to open and edit it.</p>';
     return h;
@@ -874,6 +934,9 @@
       if (!(d.food && d.food.length) && !(d.drinks && d.drinks.length)) return ds === t ? "pending" : "gray";
       return calClass(netCal(d, ds));
     }
+    if ((S.calMode === "water" || S.calMode === "supp") && (!S.habitStart || ds < S.habitStart)) return "none";
+    if (S.calMode === "water") { const w = waterOz(d); if (!w) return ds === t ? "pending" : "gray"; return w >= waterGoal() ? "green" : w >= waterGoal() / 2 ? "yellow" : "red"; }
+    if (S.calMode === "supp") return d.supp ? "green" : ds === t ? "pending" : "gray";
     const n = drinkCount(d);
     return n === 0 ? "green" : n <= 3 ? "yellow" : "red";
   }
@@ -885,6 +948,8 @@
       '<label class="field">Daily calorie goal<input type="number" inputmode="numeric" id="sCal" value="' + s.calGoal + '"></label>' +
       '<p class="muted">Base goal for 6\'1", 215 lb, age 44 on a non-exercise day: about 2,300 burned minus a 500 calorie deficit = 1,800. Logged walks and workouts are added on top each day, so exercise is never counted twice. Lower the goal by 50-75 for about every 10 lb lost, and stay above 1,700.</p>' +
       '<label class="field">Daily protein goal (g)<input type="number" inputmode="numeric" id="sPro" value="' + s.proteinGoal + '"></label>' +
+      '<label class="field">Daily water goal (oz)<input type="number" inputmode="numeric" id="sWater" value="' + (s.waterGoal || 64) + '"></label>' +
+      '<p class="muted">64 oz (8 cups) is a common baseline. Many active adults aim for about half their body weight in ounces, more on workout days and in hot weather.</p>' +
       '<label class="field">Exercise calories added back to your budget (100% recommended; estimates already exclude resting burn)<select id="sEx">' + [100, 75, 50, 0].map((p) => '<option value="' + p + '"' + (exPct() === p ? " selected" : "") + ">" + p + "%</option>").join("") + "</select></label>" +
       '<label class="switch"><input type="checkbox" id="sAlc" ' + (s.alcoholCounts ? "checked" : "") + '> <span>Alcohol calories count toward the daily total</span></label>' +
       '<label class="switch"><input type="checkbox" id="sScreen" ' + (s.keepScreenOn !== false ? "checked" : "") + '> <span>Keep screen on while the app is open</span></label>' +
@@ -960,7 +1025,7 @@
     return liveModels;
   }
   let lastAIModel = "";
-  async function callClaude(prompt, extraParts) { // calls Google Gemini (free tier)
+  async function callClaude(prompt, extraParts, sys) { // calls Google Gemini (free tier)
     let saved = null; try { saved = localStorage.getItem("fj_gemini_model"); } catch (e) {}
     const live = await listModels();
     const order = [];
@@ -974,7 +1039,7 @@
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": aiKey() },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: AI_SYSTEM }] },
+            systemInstruction: { parts: [{ text: sys || AI_SYSTEM }] },
             contents: [{ role: "user", parts: (extraParts || []).concat([{ text: prompt }]) }],
             generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 4096 },
           }),
@@ -1133,11 +1198,150 @@
   function drinkRows(list) {
     return list.map((f, i) => '<div class="res" data-a="pickDrink" data-v="' + i + '"><div>' + esc(f[0]) + '<div class="muted">' + esc(f[1]) + '</div></div><b>' + f[2] + "</b></div>").join("");
   }
+
+  // ---------- meal plan ----------
+  const mins = (r) => { const m = String(r.time).match(/(\d+)\s*(min|hr)/); if (!m) return 99; return m[2] === "hr" ? +m[1] * 60 : +m[1]; };
+  const isSimple = (r) => mins(r) <= 30 && r.ing.length <= 7;
+  const SHAKE = { name: "Protein shake (1 scoop protein powder + water or milk)", cal: 130, p: 25, shake: true };
+  function planCands(slot) {
+    const want = { Breakfast: ["Breakfast"], Lunch: ["Lunch"], Dinner: ["Dinner"], Snacks: ["Snack", "Appetizer"] }[slot];
+    const out = [];
+    RECIPES.forEach((r, i) => { if ((r.meal || []).some((m) => want.includes(m)) && isSimple(r) && dietOk(r, S.rf.diet) && r.cal > 0) out.push(i); });
+    return out;
+  }
+  function buildMealPlan() {
+    const d = peekDay(S.date), goal = DB.settings.calGoal, pGoal = DB.settings.proteinGoal;
+    const loggedCal = totalCal(d), loggedP = protein(d);
+    const loggedMeals = new Set((d.food || []).map((f) => f.meal));
+    const rest = loggedCal > 0;
+    let slots = MEALS.filter((m) => !loggedMeals.has(m));
+    if (!slots.length) slots = ["Snacks"];
+    const tCal = Math.max(0, goal - loggedCal), tP = Math.max(0, pGoal - loggedP);
+    const cands = {}; slots.forEach((s) => (cands[s] = planCands(s)));
+    const R = rng(S.date + "|plan|" + S.planShuffle + "|" + S.rf.diet + "|" + slots.join(","));
+    const shakeOk = S.rf.diet !== "dairy" || true;
+    let best = null;
+    for (let t = 0; t < 2500; t++) {
+      const used = new Set(), items = [];
+      let cal = 0, p = 0, pen = 0, ok = true;
+      for (const s of slots) {
+        const c = cands[s].filter((i) => !used.has(i));
+        if (!c.length) { ok = false; break; }
+        const i = c[Math.floor(R() * c.length)]; used.add(i);
+        const r = RECIPES[i];
+        const q = s === "Snacks" ? [1, 1, 2][Math.floor(R() * 3)] : [1, 1, 1, 1.5, 2][Math.floor(R() * 5)];
+        if (q !== 1) pen += 25;
+        items.push({ meal: s, i, q, cal: Math.round(r.cal * q), p: Math.round(r.p * q) });
+        cal += r.cal * q; p += r.p * q;
+      }
+      if (!ok) continue;
+      if (shakeOk && R() < 0.5) { items.push({ meal: "Snacks", shake: true, q: 1, cal: SHAKE.cal, p: SHAKE.p }); cal += SHAKE.cal; p += SHAKE.p; pen += 15; }
+      const score = Math.abs(cal - tCal) + Math.max(0, tP - p) * 12 + Math.max(0, cal - tCal - 50) * 2 + pen;
+      if (!best || score < best.score) best = { items, cal: Math.round(cal), p: Math.round(p), score };
+    }
+    return { best, tCal, tP, rest, slots };
+  }
+  function planModal() {
+    S.backTo = "mealPlan";
+    const { best, tCal, tP, rest } = buildMealPlan();
+    let h = "<h2>📋 Meal plan</h2>" + '<div class="muted">' + (rest ? "For the rest of " + esc(fmtDate(S.date)) + ", using what is left of your goals: " : "A simple day built to your goals: ") + "<b>" + tCal.toLocaleString() + " cal · " + tP + " g protein</b>. Every recipe takes 30 minutes or less.</div>" +
+      '<label class="plabel">Dietary' + dietSelect("planDiet") + "</label>";
+    if (!best || tCal < 150) {
+      h += '<div class="card muted center">' + (tCal < 150 ? "You have reached today's calorie goal. Nice work!" : "No simple recipes match that dietary choice for every meal. Try another option.") + "</div>";
+    } else {
+      MCTX = { kind: "plan", plan: best };
+      best.items.forEach((it, k) => {
+        const r = it.shake ? SHAKE : RECIPES[it.i];
+        h += '<div class="planitem meal-' + it.meal.toLowerCase() + '"><div class="pm">' + it.meal + "</div>" +
+          '<div class="pbody' + (it.shake ? "" : ' tap" data-a="planRecipe" data-v="' + it.i) + '"><div class="exn">' + esc(r.name) + "</div>" +
+          '<div class="muted">' + (it.q !== 1 ? fmtQty(it.q) + " servings · " : "") + it.cal + " cal · " + it.p + " g protein" + (it.shake ? "" : " · " + esc(r.time)) + "</div>" +
+          (it.shake ? '<div class="muted">Fills the protein gap. Any whey or plant protein works.</div>' : '<div class="muted small">Tap for recipe</div>') + "</div>" +
+          '<button class="rlog" data-a="planLog" data-v="' + k + '" aria-label="Log">+</button></div>';
+      });
+      const pc = Math.round(best.p), short = tP - pc;
+      h += '<div class="plantotal"><b>' + best.cal.toLocaleString() + " cal · " + pc + " g protein</b>" + (short > 10 ? '<div class="muted">About ' + short + " g short of your protein goal. Add a second shake or a cup of Greek yogurt to close it.</div>" : '<div class="ok">Hits your goals</div>') + "</div>" +
+        '<div class="row gap"><button class="btn ghost" data-a="planNew">🔀 New plan</button><button class="btn green" data-a="planLogAll">Log whole plan</button></div>' +
+        '<p class="muted small">Plans use one serving of each recipe unless more is needed. Leftovers keep for 3-4 days in the fridge.</p>';
+    }
+    openModal(h);
+  }
+  function logPlanItem(it) {
+    const dd = day(S.date); dd.food = dd.food || [];
+    const r = it.shake ? SHAKE : RECIPES[it.i];
+    dd.food.push({ id: uid(), meal: it.meal, name: r.name, serving: "1 serving", qty: it.q, cal: Math.round(r.cal * it.q), p: Math.round(r.p * it.q), base: [r.name, "1 serving", r.cal, r.p] });
+  }
+
+  // ---------- what can I make? ----------
+  const STAPLE = /\b(oil|salt|pepper|garlic|seasoning|spice|paprika|cumin|oregano|thyme|basil|cinnamon|chili powder|powder|flakes|water|vinegar|lime|lemon|herb|parsley|cilantro|dill|rosemary|bay leaf|ginger|mustard|honey|sriracha|hot sauce)\b/;
+  const SYN = { hamburger: "ground beef", burger: "ground beef", chix: "chicken", prawn: "shrimp", spud: "potato", potatoe: "potato", noodle: "pasta", spaghetti: "pasta", egg: "egg", yoghurt: "yogurt", peppers: "pepper", "bell pepper": "pepper", tomatoe: "tomato", scallion: "green onion", beans: "bean" };
+  function pantryTerms(q) {
+    return q.toLowerCase().split(/,|\band\b|\n|;|\//).map((x) => x.trim().replace(/[^a-z ]/g, "")).filter((x) => x.length > 1).map((x) => {
+      x = SYN[x] || x;
+      if (/ies$/.test(x)) x = x.replace(/ies$/, "y"); else if (/oes$/.test(x)) x = x.replace(/es$/, ""); else if (/[^s]s$/.test(x)) x = x.slice(0, -1);
+      return SYN[x] || x;
+    });
+  }
+  function pantryMatches(q) {
+    const terms = pantryTerms(q); if (!terms.length) return { terms, list: [] };
+    const list = [];
+    RECIPES.forEach((r, i) => {
+      if (!dietOk(r, S.rf.diet)) return;
+      const text = (r.name + " | " + r.ing.join(" | ")).toLowerCase();
+      const hit = terms.filter((t) => text.includes(t));
+      if (!hit.length) return;
+      const need = r.ing.filter((line) => { const l = line.toLowerCase(); return !terms.some((t) => l.includes(t)) && !STAPLE.test(l); });
+      list.push({ i, hit: hit.length, need, score: hit.length * 10 - need.length * 2 + (isSimple(r) ? 3 : 0) });
+    });
+    list.sort((a, b) => b.score - a.score);
+    return { terms, list: list.slice(0, 12) };
+  }
+  function pantryModal() {
+    S.backTo = "pantry";
+    let h = "<h2>🥕 What can I make?</h2><p class=\"muted\">List a few ingredients you have, separated by commas. Pantry staples like oil, salt and spices are assumed.</p>" +
+      '<input id="pantryQ" class="search" placeholder="e.g. chicken, rice, broccoli" value="' + esc(S.pantryQ) + '">' +
+      '<label class="plabel">Dietary' + dietSelect("pantryDiet") + "</label>" +
+      '<div class="row gap"><button class="btn" data-a="pantryGo">Find recipes</button>' + (aiKey() ? '<button class="btn ghost" data-a="pantryAI">✨ Ask AI for an idea</button>' : "") + "</div>" +
+      '<div id="pantryRes">' + pantryResults() + "</div>";
+    openModal(h);
+  }
+  function pantryResults() {
+    if (!S.pantryQ.trim()) return "";
+    const { terms, list } = pantryMatches(S.pantryQ);
+    if (!list.length) return '<p class="muted">No recipes use those yet. Try fewer or more common ingredients' + (aiKey() ? ", or ask AI for an idea." : ".") + "</p>";
+    return '<p class="muted">' + list.length + " ideas for " + esc(terms.join(", ")) + ":</p>" + list.map((m) => {
+      const r = RECIPES[m.i];
+      return '<div class="res tap" data-a="planRecipe" data-v="' + m.i + '"><div><div class="exn">' + esc(r.name) + '</div><div class="muted">Uses ' + m.hit + " of yours · " + r.cal + " cal · " + r.p + " g protein · " + esc(r.time) + "</div>" +
+        (m.need.length ? '<div class="muted small">Also need: ' + esc(m.need.slice(0, 4).map((x) => x.replace(/^[\d\/\.\s]+(lb|oz|cup|cups|tbsp|tsp|slices?|scoops?)?\s*/i, "")).join(", ")) + (m.need.length > 4 ? "…" : "") + "</div>" : '<div class="ok small">You have everything</div>') + "</div></div>";
+    }).join("");
+  }
+  const AI_RECIPE = "You are a home-cooking assistant inside a calorie and protein tracking app. Suggest ONE simple meal (30 minutes or less, beginner friendly) that uses mainly the ingredients given, plus common pantry staples. " +
+    "Prefer a high-protein, moderate-calorie dish. Respect any dietary restriction given. Return ONLY JSON in this exact shape: " +
+    '{"name":"","servings":2,"time":"20 min","ingredients":["amount + item"],"steps":["short step"],"calories_per_serving":0,"protein_g_per_serving":0}. Use at most 8 ingredients and 5 steps. Round calories to the nearest 5.';
+  async function pantryAI() {
+    const out = $("#pantryRes"); const q = S.pantryQ.trim();
+    if (!q) { out.innerHTML = '<p class="muted">Type a few ingredients first.</p>'; return; }
+    if (!navigator.onLine) { out.innerHTML = '<p class="bad">You are offline. AI ideas need an internet connection.</p>'; return; }
+    out.innerHTML = '<p class="muted">Thinking up a recipe…</p>';
+    try {
+      const diet = S.rf.diet !== "Any" ? " Dietary restriction: " + DIETS.find((x) => x[0] === S.rf.diet)[1] + "." : "";
+      const txt = await callClaude("Ingredients on hand: " + q + "." + diet, null, AI_RECIPE);
+      const j = JSON.parse((txt.match(/\{[\s\S]*\}/) || [""])[0]);
+      if (!j.name) throw new Error("No recipe came back. Try again.");
+      const cal = Math.max(0, Math.round(+j.calories_per_serving || 0)), p = Math.max(0, Math.round(+j.protein_g_per_serving || 0));
+      MCTX = { kind: "aiRecipe", name: String(j.name).slice(0, 80), cal, p };
+      out.innerHTML = '<div class="card airec"><div class="exn">' + esc(j.name) + ' <span class="tag gray">AI</span></div><div class="muted">' + esc(j.servings || 2) + " servings · " + esc(j.time || "") + " · about " + cal + " cal and " + p + " g protein per serving</div>" +
+        "<h3>Ingredients</h3><ul>" + (j.ingredients || []).map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul><h3>Steps</h3><ol>" + (j.steps || []).map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>" +
+        '<button class="btn wide green" data-a="aiRecipeLog">Log 1 serving</button><p class="muted small">AI estimates can be off by 10-25%.</p></div>';
+    } catch (e) { out.innerHTML = '<p class="bad">' + esc(e.message || "Something went wrong.") + "</p>"; }
+  }
+
   function recipeModal(i) {
     const r = RECIPES[i];
     const dm = defaultMeal(r);
     MCTX = { kind: "recipe", i, qty: 1, meal: dm };
     openModal('<h2>' + esc(r.name) + '</h2><div class="muted">' + r.serv + " servings · " + esc(r.time) + " · " + r.cal + " cal, " + r.p + " g protein" + (r.nc != null ? ", " + r.nc + " g net carbs" : "") + " per serving" + (r.keto ? " · Keto" : "") + "</div>" +
+      (dietTags(r).length ? '<div class="dietline">' + dietTags(r).map(esc).join(" · ") + "</div>" : "") +
+      (S.backTo ? '<button class="btn ghost" data-a="' + S.backTo + '">‹ Back</button>' : "") +
       "<h3>Ingredients</h3><ul>" + r.ing.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul><h3>Steps</h3><ol>" + r.steps.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>" +
       '<h3>Log it</h3><div class="chips">' + MEALS.map((m) => '<button class="chip ' + (m === dm ? "on" : "") + '" data-a="rmeal" data-v="' + m + '">' + m + "</button>").join("") + "</div>" +
       '<div class="stepper"><button data-a="qty" data-v="-0.5">−</button><span id="qv">1</span><button data-a="qty" data-v="0.5">+</button></div><div class="muted center">servings, logged to ' + esc(fmtDate(S.date)) + '</div>' +
@@ -1323,7 +1527,7 @@
         $("#dres").innerHTML = qtyPanel(name, serving, cal, 0, "confirmDrink"); el.closest("details").open = false; break;
       }
       case "delDrink": { const dd = d(); dd.drinks = (dd.drinks || []).filter((f) => f.id !== v); save(); closeModal(); render(); break; }
-      case "recipe": recipeModal(+v); break;
+      case "recipe": S.backTo = null; recipeModal(+v); break;
       case "rmeal": MCTX.meal = v; document.querySelectorAll('[data-a="rmeal"]').forEach((b) => b.classList.toggle("on", b.dataset.v === v)); break;
       case "logRecipe": {
         const r = RECIPES[MCTX.i], dd = d(); dd.food = dd.food || [];
@@ -1337,6 +1541,17 @@
         save(); toast("Added to " + meal + " · " + r.cal + " cal"); break;
       }
       case "rMore": S.rShow += 40; render(); break;
+      case "mealPlan": planModal(); break;
+      case "water": { const dd = day(S.date); const before = waterOz(dd); dd.water = Math.max(0, before + +v); save(); render(); if (before < waterGoal() && dd.water >= waterGoal()) toast("💧 Water goal reached!"); break; }
+      case "supp": { const dd = day(S.date); dd.supp = !dd.supp; save(); render(); if (dd.supp) toast("💊 Supplements logged"); break; }
+      case "planNew": S.planShuffle++; planModal(); break;
+      case "planRecipe": recipeModal(+v); break;
+      case "planLog": { const it = MCTX.plan.items[+v]; logPlanItem(it); save(); render(); toast("Added to " + it.meal + " · " + it.cal + " cal"); planModal(); break; }
+      case "planLogAll": { const n = MCTX.plan.items.length, c = MCTX.plan.cal; MCTX.plan.items.forEach(logPlanItem); save(); closeModal(); render(); toast("Logged " + n + " items · " + c.toLocaleString() + " cal"); break; }
+      case "pantry": pantryModal(); break;
+      case "pantryGo": S.pantryQ = $("#pantryQ").value; $("#pantryRes").innerHTML = pantryResults(); break;
+      case "pantryAI": S.pantryQ = $("#pantryQ").value; pantryAI(); break;
+      case "aiRecipeLog": { const m = defaultMeal({ meal: ["Dinner"] }); const dd = day(S.date); dd.food = dd.food || []; dd.food.push({ id: uid(), meal: m, name: MCTX.name, serving: "1 serving", qty: 1, cal: MCTX.cal, p: MCTX.p, base: [MCTX.name, "1 serving", MCTX.cal, MCTX.p] }); save(); closeModal(); render(); toast("Added to " + m + " · " + MCTX.cal + " cal"); break; }
       case "wRange": S.wRange = v; try { localStorage.setItem("fj_wrange", v); } catch (e) {} render(); if (MCTX.kind === "weight" && $("#modal").classList.contains("show")) weightHistoryModal(); break;
       case "weightHistory": weightHistoryModal(); break;
       case "calMode": S.calMode = v; render(); break;
@@ -1353,6 +1568,7 @@
         const cal = parseInt($("#sCal").value, 10), pro = parseInt($("#sPro").value, 10);
         if (cal >= 1000 && cal <= 5000) DB.settings.calGoal = cal;
         if (pro >= 0 && pro <= 400) DB.settings.proteinGoal = pro;
+        const wg = parseInt($("#sWater").value, 10); if (wg >= 16 && wg <= 300) DB.settings.waterGoal = wg;
         DB.settings.alcoholCounts = $("#sAlc").checked;
         DB.settings.exercisePct = parseInt($("#sEx").value, 10);
         DB.settings.keepScreenOn = $("#sScreen").checked; applyScreenOn();
@@ -1411,13 +1627,16 @@
       save(); render(); toast(LV_NAME[LEVELS[e.target.value]] + " workouts");
     }
     if (e.target.id === "chainSel") { MCTX.chain = e.target.value; renderFoodResults($("#fq").value); }
-    if (["rfPro", "rfMeth", "rfMeal", "rfKeto"].includes(e.target.id)) {
-      S.rf = { pro: $("#rfPro").value, meth: $("#rfMeth").value, meal: $("#rfMeal").value, keto: $("#rfKeto").checked }; S.rShow = 40; render();
+    if (["rfPro", "rfMeth", "rfMeal", "rfDiet"].includes(e.target.id)) {
+      S.rf = { pro: $("#rfPro").value, meth: $("#rfMeth").value, meal: $("#rfMeal").value, diet: $("#rfDiet").value }; S.rShow = 40; render();
     }
+    if (e.target.id === "planDiet") { S.rf.diet = e.target.value; S.planShuffle = 0; planModal(); }
+    if (e.target.id === "pantryDiet") { S.rf.diet = e.target.value; pantryModal(); }
     if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }
     if (e.target.id === "fileIn" && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ""; }
   });
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "pantryQ") { e.preventDefault(); S.pantryQ = e.target.value; $("#pantryRes").innerHTML = pantryResults(); e.target.blur(); } });
 
   // ---------- boot ----------
   load();

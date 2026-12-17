@@ -237,3 +237,36 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .award.earned { background: linear-gradient(160deg, #fffbeb, #fef3c7); border-color: #f59e0b; box-shadow: 0 2px 8px rgba(245,158,11,.2); }
 .award.locked .aicon { filter: grayscale(1); opacity: .45; }
 .seg button { padding: 9px 4px; font-size: 13px; }
+
+/* v23: dietary filter, meal plan, pantry */
+.dietnote { background: #fff7e6; border: 1px solid #f5d48a; color: #7c4a03; border-radius: 10px; padding: 8px 10px; font-size: 13px; margin: 0 0 8px; }
+.dietline { font-size: 12px; font-weight: 700; color: #0f766e; margin: 6px 0; }
+.planbtns { margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn.plan { background: linear-gradient(135deg, #0f766e, #14b8a6); color: #fff; border: 0; padding: 12px 8px; font-weight: 800; }
+.btn.plan.alt { background: linear-gradient(135deg, #c2410c, #f97316); }
+.planitem { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-left-width: 5px; border-radius: 12px; padding: 10px; margin: 8px 0; background: #fff; }
+.planitem .pm { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 800; text-transform: uppercase; color: var(--muted); }
+.planitem .pbody { flex: 1; min-width: 0; }
+.planitem.meal-breakfast { border-left-color: #f59e0b; } .planitem.meal-lunch { border-left-color: #10b981; } .planitem.meal-dinner { border-left-color: #6366f1; } .planitem.meal-snacks { border-left-color: #ec4899; }
+.plantotal { text-align: center; margin: 10px 0; font-size: 16px; }
+.small { font-size: 12px; }
+.ok { color: #15803d; font-weight: 700; }
+.airec { margin-top: 10px; }
+
+/* v24: water + supplements */
+.habits { background: linear-gradient(160deg, #ecfeff 0%, #e0f2fe 100%); border: 1px solid #bae6fd; }
+.habits h2 { color: #075985; }
+.wnum { color: #075985; } .wnum b { font-size: 20px; }
+.glasses { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.glass { width: 18px; height: 24px; border: 2px solid #7dd3fc; border-top: 0; border-radius: 0 0 5px 5px; background: #fff; }
+.glass.full { background: linear-gradient(180deg, #38bdf8, #0284c7); border-color: #0284c7; }
+.fill.water { background: linear-gradient(90deg, #38bdf8, #0284c7); }
+.wbtns { display: grid; grid-template-columns: .8fr 1fr 1fr 1fr; gap: 6px; margin: 10px 0; }
+.wbtns .btn { padding: 10px 4px; font-size: 14px; }
+.btn.wbtn { background: #0284c7; color: #fff; border: 0; font-weight: 800; }
+.suppRow { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: #fff; border: 1px solid #ddd6fe; cursor: pointer; }
+.suppRow .scheck { width: 30px; height: 30px; border-radius: 8px; border: 2px solid #8b5cf6; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff; flex: none; font-size: 18px; }
+.suppRow.on { background: #f5f3ff; border-color: #8b5cf6; }
+.suppRow.on .scheck { background: #8b5cf6; }
+.seg.seg6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+.seg.seg6 button { padding: 9px 2px; font-size: 13px; }

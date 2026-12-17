@@ -304,7 +304,7 @@
     const isCurry = fk === "curry";
     const ing = [[pr.k, pr.q], ...fl.ing, ["broc", 1], ["pep", 0.75], ["snap", 0.5], ["oil", 0.5], ...(isCurry ? [["coco", 0.25]] : []), ...(fl.keto ? [["crice", 1]] : [["brice", 0.5]])];
     add({
-      name: fl.n + " " + pr.n + (isCurry ? " Curry" : " Stir-Fry") + (method === "Blackstone" ? " (Blackstone)" : ""),
+      name: fl.n + " " + pr.n + (isCurry ? "" : " Stir-Fry") + (method === "Blackstone" ? " (Blackstone)" : ""),
       method, meal: ["Lunch", "Dinner"], pro: pr.cat, vegan: !!pr.vegan, veg: !!pr.vegan, keto: !!fl.keto, ing, serv: 4, time: "25 min",
       steps: ["Cut the " + pr.n.toLowerCase() + " into bite-size pieces and season lightly.", (method === "Blackstone" ? "On a hot griddle" : "In a hot wok or large skillet") + ", cook the " + pr.n.toLowerCase() + " in half the oil until " + pr.done + ". Set aside.", "Stir-fry the broccoli, peppers and snap peas 4-5 min until crisp-tender.", isCurry ? "Stir in the curry paste and coconut milk, simmer 3 min, return the " + pr.n.toLowerCase() + "." : "Return the " + pr.n.toLowerCase() + ", add the sauce ingredients and toss 1 min.", "Serve over " + (fl.keto ? "cauliflower rice" : "brown rice") + "."],
     });
@@ -560,4 +560,26 @@
   while (picked.length < need && keys.some((k) => buckets[k].length)) keys.forEach((k) => { if (picked.length < need && buckets[k].length) picked.push(buckets[k].shift()); });
   picked.sort((a, b) => a.name.localeCompare(b.name));
   picked.forEach((r) => RECIPES.push(r));
+})();
+
+// ---------- dietary tags (scanned from recipe names and ingredients) ----------
+(function () {
+  const strip = (t) => t.replace(/powdered peanut butter|peanut butter|nut butter|almond butter|butter lettuce|almond milk|coconut milk|plant-based protein powder|almond flour|corn tortillas?|cauliflower rice|zucchini noodles|coconut aminos/g, (m) => (/peanut|almond|nut butter/.test(m) ? " peanut " : " "));
+  const RX = {
+    gluten: /soy sauce|teriyaki|gochujang|panko|breadcrumb|pasta|\bbuns?\b|naan|pita|\boats\b|overnight oats|bread|wheat|\bbeer\b|lager|biscuit|croissant|couscous|barley|crouton|lasagna|\bflour\b|tortilla|pancake|waffle|orzo(?!-less)|noodle|pigs in a blanket/,
+    dairy: /butter|cheese|cheddar|mozzarella|parmesan|feta|provolone|halloumi|swiss|\bmilk\b|yogurt|cottage|tzatziki|ranch|sour cream|\bcream\b|vanilla protein powder|whey|queso|alfredo|caprese|frozen yogurt/,
+    egg: /\beggs?\b|egg white|mayo|shakshuka|omelet|frittata|quiche/,
+    nut: /peanut|almond|walnut|pecan|cashew|pistachio|pesto|pine nut|hazelnut|satay|nut butter/,
+    shellfish: /shrimp|crab|lobster|scallop|clam|mussel|oyster/,
+    fish: /salmon|\bcod\b|tilapia|tuna|fish|anchov|halibut|trout|mahi/,
+    soy: /\bsoy\b|soy sauce|tofu|tempeh|edamame|teriyaki|gochujang|miso|plant-based protein/,
+  };
+  RECIPES.forEach((r) => {
+    const raw = (r.name + " | " + r.ing.join(" | ")).toLowerCase();
+    const t = strip(raw);
+    r.free = {};
+    Object.keys(RX).forEach((k) => { r.free[k] = !RX[k].test(k === "nut" ? raw.replace(/butter lettuce|nutmeg|coconut/g, " ") : t); });
+    r.lowcarb = r.nc != null && r.nc <= 20;
+    r.hiPro = r.p >= 30;
+  });
 })();
