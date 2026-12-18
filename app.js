@@ -688,10 +688,14 @@
   }
   function habitsCard(d) {
     const w = waterOz(d), g = waterGoal(), pct = Math.min(100, Math.round((w / g) * 100));
-    const cups = Math.round(g / 8), filled = Math.min(cups, Math.floor(w / 8));
-    let glasses = ""; for (let i = 0; i < cups; i++) glasses += '<span class="glass' + (i < filled ? " full" : "") + '"></span>';
+    const cups = Math.max(1, Math.ceil(g / 16));
+    let glasses = "";
+    for (let i = 0; i < cups; i++) {
+      const lvl = Math.max(0, Math.min(16, Math.floor((w - i * 16) / 8) * 8)); // 0, 8 or 16 oz
+      glasses += '<span class="glass16' + (lvl === 16 ? " full" : lvl ? " half" : "") + '"><i style="height:' + (lvl / 16) * 100 + '%"></i></span>';
+    }
     return '<div class="card habits"><div class="row"><h2>💧 Water</h2><span class="wnum"><b>' + w + "</b> / " + g + " oz</span></div>" +
-      '<div class="glasses">' + glasses + "</div>" +
+      '<div class="glasses">' + glasses + '</div><div class="muted small">Each cup is 16 oz and fills halfway per 8 oz.</div>' +
       '<div class="bar"><div class="fill water" style="width:' + pct + '%"></div></div>' +
       (w >= g ? '<div class="ok small center">Goal reached! 🎉</div>' : '<div class="muted small center">' + (g - w) + " oz to go</div>") +
       '<div class="wbtns"><button class="btn ghost" data-a="water" data-v="-8">− 8</button><button class="btn wbtn" data-a="water" data-v="8">+ 8 oz</button><button class="btn wbtn" data-a="water" data-v="16">+ 16 oz</button><button class="btn wbtn" data-a="water" data-v="24">+ 24 oz</button></div>' +

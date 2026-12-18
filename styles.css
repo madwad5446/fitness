@@ -270,3 +270,9 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .suppRow.on .scheck { background: #8b5cf6; }
 .seg.seg6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
 .seg.seg6 button { padding: 9px 2px; font-size: 13px; }
+
+/* 16 oz cups, half fill per 8 oz */
+.glass16 { position: relative; width: 30px; height: 40px; border: 2.5px solid #7dd3fc; border-top: 0; border-radius: 0 0 8px 8px; background: #fff; overflow: hidden; clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%); }
+.glass16 i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(180deg, #38bdf8, #0284c7); transition: height .3s; }
+.glass16.half { border-color: #38bdf8; } .glass16.full { border-color: #0284c7; }
+.glasses { gap: 6px; }
