@@ -276,3 +276,16 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .glass16 i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(180deg, #38bdf8, #0284c7); transition: height .3s; }
 .glass16.half { border-color: #38bdf8; } .glass16.full { border-color: #0284c7; }
 .glasses { gap: 6px; }
+
+/* v26: add/edit exercises with calories */
+.daytotal { background: linear-gradient(135deg, #fff1f2, #ffe4e6); border: 1px solid #fecdd3; text-align: center; }
+.daytotal .dtl { font-weight: 800; color: #9f1239; font-size: 14px; }
+.daytotal .dtn { font-size: 34px; font-weight: 900; color: #be123c; line-height: 1.1; }
+.daytotal .dtn small { font-size: 16px; font-weight: 700; }
+.rxbtn { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border: 1px dashed #cbd5e1; background: #f8fafc; border-radius: 8px; padding: 4px 8px; margin: 4px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.excal { margin-left: auto; font-size: 12px; font-weight: 800; color: #be123c; background: #fff1f2; border-radius: 999px; padding: 2px 8px; }
+.btn.addex { margin-top: 12px; background: #eef2ff; color: #3730a3; border: 1px dashed #818cf8; font-weight: 800; }
+.exform { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.exform .field input { min-width: 0; width: 100%; box-sizing: border-box; }
+.excalc { background: #fff1f2; border-radius: 10px; padding: 10px; margin: 8px 0; text-align: center; color: #9f1239; }
+.btn.danger { color: #b91c1c; }

@@ -223,7 +223,7 @@
       blocks.push({ name: "Main (" + sets + " rounds, rest " + cfg.rest + " sec between sets)", items: main });
       if (lv === "A") {
         const fin = [pick(P("core")), pick(P("squatHeel")), pick(P("hip"))];
-        blocks.push({ name: "Finisher: 2 rounds, 40 sec on / 20 sec off", items: fin.map((id) => it(id, "40 sec on, 20 sec off", 40)) });
+        blocks.push({ name: "Finisher: 2 rounds, 40 sec on / 20 sec off", items: fin.map((id) => it(id, "2 x 40 sec (20 sec rest)", 40)) });
       }
       blocks.push({ name: "Cool-down (4 min)", items: [it(pick(heelPool), "1-2 min"), it(pick(coolPool), "30 sec each side")] });
     } else if (type === "walk" && !heelSore) {
@@ -243,7 +243,7 @@
       title = "Low-Impact Cardio Circuit (heel friendly)";
       const moves = ["kneetuck", "bicycle", "seatedcurlpress", "supinelegs", "seatedtwist", "bridgemarch", "deadbug", "sideleg"];
       const circ = [];
-      for (let i = 0; i < 5; i++) circ.push(it(pick(moves), "40 sec on, 20 sec off"));
+      for (let i = 0; i < 5; i++) circ.push(it(pick(moves), "3 x 40 sec (20 sec rest)"));
       blocks.push({ name: "Warm-up", items: [it("catcow", "60 sec"), it("bridgewarm", "60 sec")] });
       blocks.push({ name: "Circuit: 3 rounds, 1 min rest between rounds (17 min)", items: circ });
       blocks.push({ name: "Heel care", items: [it("footroll", "2 min"), it("anklealpha", "1 round each foot")] });
@@ -291,7 +291,21 @@
     else if (type === "mobility") burn = metBurn(2.3, mins - 5, lbs);
     else if (type === "walk" && heelSore) burn = metBurn(4, 25, lbs);
     else if (type === "walk") { const inc = Math.min(5 + week, 9), mm = Math.min(15 + week * 2, 20); burn = walkBurn(5, 2.8, 0.5, lbs) + walkBurn(mm, 3.0, inc * 0.75, lbs) + walkBurn(3, 2.5, 0, lbs) + metBurn(2, 5, lbs); }
-    return { type, title, blocks, note, heelSore, burn, lv };
+    // keys, user edits, added exercises and per-exercise calories
+    let kIdx = 0;
+    const edits = w.edits || {};
+    blocks.forEach((b) => b.items.forEach((itm) => {
+      itm.key = itm.id + "_" + kIdx++;
+      const e = edits[itm.key];
+      if (e) { itm.rx = rxText(e); itm.secs = e.secs || 0; itm.edited = true; }
+    }));
+    if (w.extra && w.extra.length) {
+      blocks.push({ name: "➕ Added by you", extra: true, items: w.extra.filter((e) => EX[e.id]).map((e) => ({ id: e.id, key: "x_" + e.uid, uid: e.uid, rx: rxText(e), secs: e.secs || 0, added: true })) });
+    }
+    let total = 0, totMin = 0;
+    blocks.forEach((b) => b.items.forEach((itm) => { const c = exCalc(itm.id, parseRx(itm.rx), lbs); itm.cal = c.cal; itm.min = c.min; total += c.cal; totMin += c.min; }));
+    if (type !== "walk") burn = total;
+    return { type, title, blocks, note, heelSore, burn, lv, totMin: Math.round(totMin) };
   }
 
   // ---------- rendering helpers ----------
@@ -625,26 +639,131 @@
     h += '<div class="row gap"><button class="btn ghost" data-a="shuffle">↻ Different exercises</button></div></div>';
 
     h += walkCard(S.date);
-    h += '<div class="card"><h2>' + esc(plan.title) + "</h2>" + '<div class="muted">🔥 about ' + plan.burn + " cal when completed</div>" + (plan.note ? '<p class="muted">' + esc(plan.note) + "</p>" : "");
-    let idx = 0;
     const checks = w.checks || {};
+    const anyCk = Object.keys(checks).some((x) => checks[x]);
+    let doneCal = 0; plan.blocks.forEach((b) => b.items.forEach((i) => { if (checks[i.key]) doneCal += i.cal; }));
+    const walkCal = (d.walks || []).reduce((a, x) => a + x.cal, 0);
+    const wkCal = w.done ? (w.cal != null ? w.cal : plan.burn) : doneCal;
+    h += '<div class="card daytotal"><div class="dtl">🔥 Exercise calories today</div><div class="dtn">' + (wkCal + walkCal).toLocaleString() + '<small> cal</small></div>' +
+      '<div class="muted small">' + (w.done ? "Workout " + wkCal : anyCk ? "Checked so far " + wkCal : "Workout not started") + " · walks " + walkCal + " · full plan about " + plan.burn + " cal / " + plan.totMin + " min</div></div>";
+    h += '<div class="card"><h2>' + esc(plan.title) + "</h2>" + '<div class="muted">🔥 about ' + plan.burn + " cal for the full plan (" + plan.totMin + " min). Tap the sets/reps on any exercise to change them.</div>" + (plan.note ? '<p class="muted">' + esc(plan.note) + "</p>" : "");
     plan.blocks.forEach((b) => {
       h += '<h3>' + esc(b.name) + "</h3>";
       b.items.forEach((itm) => {
         const ex = EX[itm.id];
-        const k = itm.id + "_" + idx++;
+        const k = itm.key;
         const on = checks[k];
-        h += '<div class="ex ' + (on ? "done" : "") + '"><button class="ck" data-a="check" data-v="' + k + '">' + (on ? "✓" : "") + '</button><div class="exb"><div class="exhead"><div class="exn">' + esc(ex.n) + '</div><button class="star' + (favList().includes(itm.id) ? " on" : "") + '" data-a="fav" data-v="' + itm.id + '" aria-label="Favorite">' + (favList().includes(itm.id) ? "★" : "☆") + '</button></div><div class="rx">' + esc(itm.rx) + '</div>' + (itm.secs ? timerHtml(S.date + "|" + k + "|" + itm.secs, itm.secs) : "") + '<details><summary>How to</summary><p>' + esc(ex.c) + '</p><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(ex.n.replace(/\(.*?\)/g, "") + " exercise form") + '">Watch a demo video ↗</a></details></div></div>';
+        h += '<div class="ex ' + (on ? "done" : "") + '"><button class="ck" data-a="check" data-v="' + k + '">' + (on ? "✓" : "") + '</button><div class="exb"><div class="exhead"><div class="exn">' + esc(ex.n) + '</div><button class="star' + (favList().includes(itm.id) ? " on" : "") + '" data-a="fav" data-v="' + itm.id + '" aria-label="Favorite">' + (favList().includes(itm.id) ? "★" : "☆") + '</button></div><button class="rx rxbtn" data-a="editEx" data-v="' + k + '">' + esc(itm.rx) + (itm.edited ? " ✎" : " ✎") + '<span class="excal">≈ ' + itm.cal + " cal</span></button>" + (itm.secs ? timerHtml(S.date + "|" + k + "|" + itm.secs, itm.secs) : "") + '<details><summary>How to</summary><p>' + esc(ex.c) + '</p><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=' + encodeURIComponent(ex.n.replace(/\(.*?\)/g, "") + " exercise form") + '">Watch a demo video ↗</a></details></div></div>';
       });
     });
+    h += '<button class="btn wide addex" data-a="addEx">➕ Add an exercise</button>';
     h += "</div>";
-    if (plan.type === "rest") {
+    if (plan.type === "rest" && !(w.extra && w.extra.length)) {
       h += d.rest ? '<button class="btn wide blue" data-a="rest">✓ Rest day logged (tap to undo)</button>' : '<button class="btn wide blue" data-a="rest">Log rest day</button>';
     } else {
       h += w.done ? '<button class="btn wide green" data-a="complete">✓ Workout complete (tap to undo)</button>' : '<button class="btn wide green" data-a="complete">Mark workout complete</button>';
     }
     h += '<p class="muted center">Stop any exercise that causes sharp pain. Mild muscle effort is fine; joint pain is not.</p>';
     return h;
+  }
+
+
+  // ---------- exercise calorie model ----------
+  function exGroup(id) {
+    const inP = (slot) => POOLS[slot] && Object.values(POOLS[slot]).some((l) => l.includes(id));
+    if (/^y_/.test(id)) return "Yoga";
+    if (["kneetuck", "bicycle", "seatedcurlpress", "supinelegs", "seatedtwist"].includes(id)) return "Cardio (low impact)";
+    if (inP("core")) return "Core";
+    if (inP("squat") || inP("lunge") || inP("hinge") || inP("squatHeel") || inP("hip")) return "Strength: legs and glutes";
+    if (inP("pull") || inP("push") || inP("upper") || inP("arms")) return "Strength: upper body";
+    if (inP("warm")) return "Warm-up";
+    if (inP("flex") || ["doorway", "crossbody", "figure4", "childs", "hamstretch", "anklealpha", "footroll", "soleus", "calfstretch", "catcow"].includes(id)) return "Stretch and mobility";
+    return "Other";
+  }
+  const GROUP_MET = { "Strength: legs and glutes": 5, "Strength: upper body": 4.5, Core: 3.8, "Cardio (low impact)": 4.5, "Warm-up": 3.5, Yoga: 2.8, "Stretch and mobility": 2.3, Other: 3.5 };
+  const GROUP_REST = { "Strength: legs and glutes": 45, "Strength: upper body": 45, Core: 30, "Cardio (low impact)": 20 };
+  function parseRx(rx) {
+    rx = String(rx || "");
+    const sm = /^(\d+)\s*(?:x|rounds?\s*x)\s*/i.exec(rx);
+    const sets = sm ? +sm[1] : 1;
+    const secs = parseSecs(rx);
+    let reps = 0;
+    if (!secs) {
+      const rm = /(?:x\s*)?(\d+)(?:\s*-\s*(\d+))?(?:\s*\(cap|\s*each|\s*$|\s*[a-z(])/i.exec(rx.replace(/^(\d+)\s*x\s*/i, ""));
+      reps = rm ? +(rm[2] || rm[1]) : 10;
+    }
+    const each = /each|one-sided/i.test(rx);
+    return { sets, secs, reps, each: /each side if one-sided/i.test(rx) ? 0.5 : each ? 1 : 0 };
+  }
+  function rxText(e) {
+    return (e.sets || 1) + " x " + (e.secs ? (e.secs >= 60 && e.secs % 60 === 0 ? e.secs / 60 + " min" : e.secs + " sec") : (e.reps || 10)) + (e.each ? " each side" : "");
+  }
+  function exCalc(id, p, lb) {
+    const g = exGroup(id), met = GROUP_MET[g] || 3.5;
+    const sideMult = 1 + (p.each || 0);
+    const work = p.sets * (p.secs ? p.secs : p.reps * 3.5) * sideMult;
+    const rest = Math.max(0, p.sets - 1) * (GROUP_REST[g] || 15);
+    const min = (work + rest) / 60;
+    return { cal: Math.max(1, metBurn(met, min, lb)), min };
+  }
+  function workoutCal(date) {
+    const d = peekDay(date), w = d.workout || {}, plan = buildPlan(date), ch = w.checks || {};
+    const any = Object.keys(ch).some((k) => ch[k]);
+    let c = 0; plan.blocks.forEach((b) => b.items.forEach((i) => { if (!any || ch[i.key]) c += i.cal; }));
+    return Math.round(c);
+  }
+  function refreshWorkoutCal(date) { PLAN_CACHE = {}; const w = day(date).workout; if (w && w.done) w.cal = workoutCal(date); }
+
+
+  // ---------- add / edit exercise ----------
+  function exForm(id, e, title, actions) {
+    const p = e || defaultRx(id);
+    return "<h2>" + esc(title) + "</h2>" +
+      '<div class="row gap exform"><label class="field">Sets<input id="exSets" type="number" inputmode="numeric" min="1" max="10" value="' + (p.sets || 1) + '"></label>' +
+      '<label class="field">Reps<input id="exReps" type="number" inputmode="numeric" min="0" max="100" value="' + (p.secs ? "" : p.reps || 10) + '" placeholder="-"></label>' +
+      '<label class="field">or Seconds<input id="exSecs" type="number" inputmode="numeric" min="0" max="3600" step="5" value="' + (p.secs || "") + '" placeholder="-"></label></div>' +
+      '<label class="switch"><input type="checkbox" id="exEach" ' + (p.each ? "checked" : "") + '> <span>Each side (left and right)</span></label>' +
+      '<div class="excalc" id="exPrev"></div>' + actions;
+  }
+  function defaultRx(id) {
+    const g = exGroup(id);
+    if (TIMED.includes(id) || g === "Cardio (low impact)") return { sets: 3, secs: 30 };
+    if (g === "Yoga") return { sets: 1, secs: 45 };
+    if (g === "Stretch and mobility" || g === "Warm-up") return { sets: 1, secs: 60 };
+    if (g === "Core") return { sets: 3, reps: 12 };
+    return { sets: 3, reps: 10 };
+  }
+  function readExForm() {
+    const n = (id) => { const v = parseInt($(id).value, 10); return isFinite(v) && v > 0 ? v : 0; };
+    const secs = n("#exSecs");
+    return { sets: Math.max(1, Math.min(10, n("#exSets") || 1)), secs, reps: secs ? 0 : n("#exReps") || 10, each: $("#exEach").checked };
+  }
+  function updateExPrev() {
+    const el = $("#exPrev"); if (!el || !MCTX.exId) return;
+    const e = readExForm(), c = exCalc(MCTX.exId, parseRx(rxText(e)), weightLbOn(S.date));
+    el.innerHTML = "<b>" + esc(rxText(e)) + "</b> · about " + Math.max(1, Math.round(c.min)) + " min · <b>≈ " + c.cal + " cal</b>";
+  }
+  function addExModal() {
+    const groups = {};
+    Object.keys(EX).forEach((id) => { const g = exGroup(id); (groups[g] = groups[g] || []).push(id); });
+    const order = ["Strength: legs and glutes", "Strength: upper body", "Core", "Cardio (low impact)", "Yoga", "Stretch and mobility", "Warm-up", "Other"];
+    const first = MCTX.exId && EX[MCTX.exId] ? MCTX.exId : groups[order[0]].slice().sort((a, b) => EX[a].n.localeCompare(EX[b].n))[0];
+    MCTX = { kind: "addEx", exId: first };
+    const sel = '<select id="exPick" class="psel">' + order.filter((g) => groups[g]).map((g) => '<optgroup label="' + esc(g) + '">' + groups[g].slice().sort((a, b) => EX[a].n.localeCompare(EX[b].n)).map((id) => '<option value="' + id + '"' + (id === first ? " selected" : "") + ">" + esc(EX[id].n) + (favList().includes(id) ? " ★" : "") + "</option>").join("") + "</optgroup>").join("") + "</select>";
+    openModal('<h2>➕ Add an exercise</h2><label class="plabel">Exercise' + sel + '</label><div id="exCue" class="muted small">' + esc(EX[first].c) + "</div>" +
+      '<div id="exFormWrap">' + exForm(first, null, "", "") + "</div>" +
+      '<button class="btn wide green" data-a="addExSave">Add to ' + esc(fmtDate(S.date)) + "</button>");
+    updateExPrev();
+  }
+  function findItem(key) { let f = null; buildPlan(S.date).blocks.forEach((b) => b.items.forEach((i) => { if (i.key === key) f = i; })); return f; }
+  function editExModal(key) {
+    const itm = findItem(key); if (!itm) return;
+    const p = parseRx(itm.rx);
+    MCTX = { kind: "editEx", exId: itm.id, key, uid: itm.uid };
+    openModal(exForm(itm.id, { sets: p.sets, reps: p.reps, secs: p.secs, each: p.each >= 1 }, EX[itm.id].n,
+      '<button class="btn wide green" data-a="editExSave">Save</button>' +
+      (itm.added ? '<button class="btn wide ghost danger" data-a="removeEx">Remove from this day</button>' : itm.edited ? '<button class="btn wide ghost" data-a="resetEx">Reset to the plan</button>' : "")));
+    updateExPrev();
   }
 
   function walkCard(date) {
@@ -1422,13 +1541,17 @@
         save(); render(); break;
       }
       case "shuffle": { const t = effectiveType(S.date); const w = (d().workout = d().workout || {}); w.shuffle = (w.shuffle || 0) + 1; w.checks = {}; if (!w.type && t !== "rest") w.type = t; save(); render(); break; }
-      case "check": { const t = effectiveType(S.date); const w = (d().workout = d().workout || {}); if (!w.type && t !== "rest") w.type = t; w.checks = w.checks || {}; w.checks[v] = !w.checks[v]; save(); render(); break; }
+      case "check": { const t = effectiveType(S.date); const w = (d().workout = d().workout || {}); if (!w.type && t !== "rest") w.type = t; w.checks = w.checks || {}; w.checks[v] = !w.checks[v]; refreshWorkoutCal(S.date); save(); render(); break; }
       case "complete": {
         const t = effectiveType(S.date); const dd = d(); const w = (dd.workout = dd.workout || {});
-        if (!w.type) w.type = t === "rest" ? "walk" : t;
+        if (!w.type) w.type = t === "rest" && !(w.extra && w.extra.length) ? "walk" : t;
         w.done = !w.done; dd.rest = false;
-        if (w.done) { w.level = DB.settings.level || "novice"; PLAN_CACHE = {}; w.cal = buildPlan(S.date).burn; } else { delete w.cal; delete w.level; }
-        if (w.done) { const plan = buildPlan(S.date); let i = 0; w.checks = {}; plan.blocks.forEach((b) => b.items.forEach((it) => (w.checks[it.id + "_" + i++] = true))); toast("Nice work! Logged as green."); }
+        if (w.done) {
+          w.level = w.level || DB.settings.level || "novice"; PLAN_CACHE = {};
+          const plan = buildPlan(S.date); const anyCk = Object.keys(w.checks || {}).some((x) => w.checks[x]);
+          if (!anyCk) { w.checks = {}; plan.blocks.forEach((b) => b.items.forEach((it) => (w.checks[it.key] = true))); }
+          w.cal = workoutCal(S.date); toast("Nice work! " + w.cal + " cal logged.");
+        } else { delete w.cal; }
         save(); render(); break;
       }
       case "rest": {
@@ -1546,6 +1669,22 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
+      case "addEx": addExModal(); break;
+      case "editEx": editExModal(v); break;
+      case "addExSave": {
+        const dd = d(), w = (dd.workout = dd.workout || {}); const t = effectiveType(S.date);
+        if (!w.type && t !== "rest") w.type = t;
+        w.extra = w.extra || []; const e = readExForm(); e.id = MCTX.exId; e.uid = uid();
+        w.extra.push(e); refreshWorkoutCal(S.date); save(); closeModal(); render(); toast("Added " + EX[e.id].n); break;
+      }
+      case "editExSave": {
+        const dd = d(), w = (dd.workout = dd.workout || {}); const e = readExForm();
+        if (MCTX.uid) { const x = (w.extra || []).find((q) => q.uid === MCTX.uid); if (x) Object.assign(x, e); }
+        else { const t = effectiveType(S.date); if (!w.type && t !== "rest") w.type = t; w.edits = w.edits || {}; w.edits[MCTX.key] = e; }
+        refreshWorkoutCal(S.date); save(); closeModal(); render(); toast("Updated"); break;
+      }
+      case "resetEx": { const w = d().workout || {}; if (w.edits) delete w.edits[MCTX.key]; refreshWorkoutCal(S.date); save(); closeModal(); render(); break; }
+      case "removeEx": { const w = d().workout || {}; w.extra = (w.extra || []).filter((q) => q.uid !== MCTX.uid); if (w.checks) delete w.checks["x_" + MCTX.uid]; refreshWorkoutCal(S.date); save(); closeModal(); render(); toast("Removed"); break; }
       case "water": { const dd = day(S.date); const before = waterOz(dd); dd.water = Math.max(0, before + +v); save(); render(); if (before < waterGoal() && dd.water >= waterGoal()) toast("💧 Water goal reached!"); break; }
       case "supp": { const dd = day(S.date); dd.supp = !dd.supp; save(); render(); if (dd.supp) toast("💊 Supplements logged"); break; }
       case "planNew": S.planShuffle++; planModal(); break;
@@ -1634,12 +1773,15 @@
     if (["rfPro", "rfMeth", "rfMeal", "rfDiet"].includes(e.target.id)) {
       S.rf = { pro: $("#rfPro").value, meth: $("#rfMeth").value, meal: $("#rfMeal").value, diet: $("#rfDiet").value }; S.rShow = 40; render();
     }
+    if (e.target.id === "exPick") { MCTX.exId = e.target.value; $("#exCue").textContent = EX[MCTX.exId].c; $("#exFormWrap").innerHTML = exForm(MCTX.exId, null, "", ""); updateExPrev(); }
+    if (["exSets", "exReps", "exSecs", "exEach"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); }
     if (e.target.id === "planDiet") { S.rf.diet = e.target.value; S.planShuffle = 0; planModal(); }
     if (e.target.id === "pantryDiet") { S.rf.diet = e.target.value; pantryModal(); }
     if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }
     if (e.target.id === "fileIn" && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ""; }
   });
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+  document.addEventListener("input", (e) => { if (["exSets", "exReps", "exSecs"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "pantryQ") { e.preventDefault(); S.pantryQ = e.target.value; $("#pantryRes").innerHTML = pantryResults(); e.target.blur(); } });
 
   // ---------- boot ----------
