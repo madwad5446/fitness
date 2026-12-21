@@ -443,10 +443,9 @@
     let h = '<div class="card stepcard"><div class="row"><div><div class="label">👟 Steps</div><div class="big">' + fmtN(n) + " <small>/ " + fmtN(g) + "</small></div></div>" +
       '<div class="r">' + (n >= g ? '<span class="tag green">Goal met</span>' : '<span class="muted">' + fmtN(g - n) + " to go</span>") + "</div></div>" +
       '<div class="bar"><div class="fill steps" style="width:' + pct + '%"></div></div>' +
-      '<div class="muted small">' + mi.toFixed(2) + " mi · about " + fmtN(metBurn(3.3, n / 100, weightLbOn(S.date))) + " cal (not added to your calorie budget, so treadmill walks are not counted twice)</div>";
+      '<div class="muted small">' + mi.toFixed(2) + " mi · about " + fmtN(metBurn(3.3, n / 100, weightLbOn(S.date))) + " cal (not added to your calorie budget, so logged walks are not counted twice)</div>";
     if (MS) h += '<div class="muted small">Counted automatically by Mader Steps' + (S.date === today() ? ". Updates when you open Fit Journey." : ".") + "</div>";
-    else h += '<div class="row gap stepin"><input id="stepIn" type="number" inputmode="numeric" placeholder="Steps for this day"><button class="btn" data-a="setSteps">Save</button></div>' +
-      '<div class="muted small">Type steps from your phone\'s health app, or <a href="' + STEPS_APK + '" target="_blank" rel="noopener">get the Mader Steps Android app</a> to count them automatically and add a home screen widget.</div>';
+    else h += '<div class="muted small">Steps are counted only by the Mader Steps app. Open Fit Journey from the Fit Journey icon it adds to see your steps here. <a href="' + STEPS_APK + '" target="_blank" rel="noopener">Get Mader Steps</a></div>';
     return h + "</div>";
   }
   function statsStart() {
@@ -722,7 +721,7 @@
     ["strengthA", "strengthB", "yoga", "mobility", "rest"].forEach((t) => {
       h += '<button class="chip ' + (plan.type === t ? "on" : "") + '" data-a="setType" data-v="' + t + '">' + TYPE_SHORT[t] + (t === sug ? " ★" : "") + "</button>";
     });
-    h += '</div><p class="muted">★ = app suggestion based on this week (3 strength, 2 yoga, 1 flexibility, 1 floating rest day). Log your treadmill walks separately; any walk counts as exercise.</p>';
+    h += '</div><p class="muted">★ = app suggestion based on this week (3 strength, 2 yoga, 1 flexibility, 1 floating rest day). Log your walks (treadmill or outside) in My Walks; any walk counts as exercise.</p>';
     h += '<label class="switch"><input type="checkbox" data-a="heel" ' + (w.heelSore ? "checked" : "") + '> <span>Heel is sore today (removes standing and impact moves)</span></label>';
     h += '<div class="row gap"><button class="btn ghost" data-a="shuffle">↻ Different exercises</button></div></div>';
 
@@ -854,18 +853,48 @@
     updateExPrev();
   }
 
+  const PACES = [["2.5", "Easy · 2.5 mph"], ["3.0", "Moderate · 3"], ["3.5", "Brisk · 3.5"], ["4.0", "Fast · 4"]];
+  const TERRAIN = [["0", "Flat"], ["2", "Rolling hills"], ["4", "Hilly"]];
+  function walkKind() { return S.walkKind || DB.lastWalkKind || "treadmill"; }
+  function readOutdoor() {
+    const min = parseFloat($("#owMin").value) || 0, dist = parseFloat($("#owDist").value) || 0;
+    const mph = dist > 0 && min > 0 ? Math.round((dist / (min / 60)) * 10) / 10 : parseFloat($("#owPace").value);
+    return { min, mph, grade: parseFloat($("#owTer").value) || 0, dist };
+  }
+  function walkLine(w) {
+    if (w.kind === "outdoor") {
+      const pace = (PACES.find((p) => +p[0] === w.mph) || [0, w.mph + " mph"])[1].replace(/ ·.*/, "");
+      const ter = (TERRAIN.find((t) => +t[0] === (w.grade || 0)) || [0, ""])[1];
+      return ["🌳 Walk · " + w.min + " min · " + pace.toLowerCase(), (w.miles != null ? w.miles + " mi · " : "") + ter.toLowerCase() + " · logged " + esc(w.at || "")];
+    }
+    return ["🏃 Treadmill · " + w.min + " min · " + w.mph + " mph · " + w.incline + "% incline", (w.miles != null ? w.miles + " mi · " : "") + "logged " + esc(w.at || "")];
+  }
   function walkCard(date) {
     const d = peekDay(date), walks = d.walks || [], lb = weightLbOn(date);
     const last = DB.lastWalk || { min: 30, mph: 3.0, incline: 5 };
-    let h = '<div class="card walk-card"><div class="row"><h2>🚶 My treadmill walks</h2>' + (walks.length ? '<span class="tag green">Counts as exercise</span>' : "") + "</div>";
+    const lo = DB.lastOutdoor || { min: 30, mph: 3.0, grade: 0 };
+    const kind = walkKind();
+    let h = '<div class="card walk-card"><div class="row"><h2>🚶 My Walks</h2>' + (walks.length ? '<span class="tag green">Counts as exercise</span>' : "") + "</div>";
     walks.forEach((w) => {
-      h += '<div class="li"><div><div>' + w.min + " min · " + w.mph + " mph · " + w.incline + '% incline</div><div class="muted">' + (w.miles != null ? w.miles + " mi · " : "") + "logged " + esc(w.at || "") + '</div></div><div class="r"><b>🔥 ' + w.cal + '</b><button class="x" data-a="delWalk" data-v="' + w.id + '">✕</button></div></div>';
+      const [t1, t2] = walkLine(w);
+      h += '<div class="li"><div><div>' + t1 + '</div><div class="muted">' + t2 + '</div></div><div class="r"><b>🔥 ' + w.cal + '</b> <button class="x" data-a="delWalk" data-v="' + w.id + '" aria-label="Delete">✕</button></div></div>';
     });
-    h += '<div class="row gap walkin"><label class="field">Minutes<input id="wkMin" type="number" inputmode="numeric" min="1" value="' + last.min + '"></label>' +
-      '<label class="field">Speed mph<input id="wkMph" type="number" inputmode="decimal" step="0.1" min="0.5" value="' + last.mph + '"></label>' +
-      '<label class="field">Incline %<input id="wkInc" type="number" inputmode="decimal" step="0.5" min="0" value="' + last.incline + '"></label></div>' +
-      '<div class="row"><span class="muted" id="wkEst">≈ ' + walkBurn(last.min, last.mph, last.incline, lb) + " cal burned</span><button class=\"btn green\" data-a=\"addWalk\">+ Log walk</button></div>" +
-      '<p class="muted">Any logged walk turns the day green on the Exercise calendar. Calories use your latest weigh-in (' + lb + " lb).</p></div>";
+    h += '<div class="seg walkseg"><button class="' + (kind === "treadmill" ? "on" : "") + '" data-a="walkKind" data-v="treadmill">🏃 Treadmill</button><button class="' + (kind === "outdoor" ? "on" : "") + '" data-a="walkKind" data-v="outdoor">🌳 Walk</button></div>';
+    if (kind === "treadmill") {
+      h += '<div class="row gap walkin"><label class="field">Minutes<input id="wkMin" type="number" inputmode="numeric" min="1" value="' + last.min + '"></label>' +
+        '<label class="field">Speed mph<input id="wkMph" type="number" inputmode="decimal" step="0.1" min="0.5" value="' + last.mph + '"></label>' +
+        '<label class="field">Incline %<input id="wkInc" type="number" inputmode="decimal" step="0.5" min="0" value="' + last.incline + '"></label></div>' +
+        '<div class="row"><span class="muted" id="wkEst">≈ ' + walkBurn(last.min, last.mph, last.incline, lb) + ' cal burned</span><button class="btn green" data-a="addWalk">+ Log treadmill walk</button></div>';
+    } else {
+      const opt = (list, cur) => list.map(([v, l]) => '<option value="' + v + '"' + (+v === +cur ? " selected" : "") + ">" + l + "</option>").join("");
+      h += '<div class="walkin2"><label class="field">Minutes<input id="owMin" type="number" inputmode="numeric" min="1" value="' + lo.min + '"></label>' +
+        '<label class="field">Pace<select id="owPace" class="psel">' + opt(PACES, PACES.some((p) => +p[0] === lo.mph) ? lo.mph : 3) + "</select></label>" +
+        '<label class="field">Terrain<select id="owTer" class="psel">' + opt(TERRAIN, lo.grade) + "</select></label>" +
+        '<label class="field">Distance (mi, optional)<input id="owDist" type="number" inputmode="decimal" step="0.05" min="0" placeholder="sets the pace"></label></div>' +
+        '<div class="row"><span class="muted" id="owEst">≈ ' + walkBurn(lo.min, lo.mph, lo.grade, lb) + ' cal burned</span><button class="btn green" data-a="addOutdoor">+ Log walk</button></div>' +
+        '<p class="muted small">Logging a walk never adds steps. Steps come only from what the Mader Steps app counts, so a walk is never counted twice.</p>';
+    }
+    h += '<p class="muted">Any logged walk turns the day green on the Exercise calendar. Calories use your latest weigh-in (' + lb + " lb).</p></div>";
     return h;
   }
 
@@ -997,7 +1026,7 @@
     const calS = tiers("Calorie streaks", "cal", "🎯", [7, 30, 60, 90, 180, 365], (n) => n + " Days On Target", (n) => "Stay at or under your calorie goal " + n + " days in a row", "days");
     const lbA = tiers("Weight loss", "lb", "⚖️", [5, 10, 15, 20, 25, 30, 40, 50], (n) => n + " lb Down", (n) => "Lose " + n + " lb from your first weigh-in", "lb");
     const u200 = mk("Weight loss", "u200", "🎉", "Onederland", "Weigh in under 200 lb", 1, "");
-    const miA = tiers("Walking", "mi", "🚶", [10, 20, 50, 100, 250, 500], (n) => n + " Miles Walked", (n) => "Log " + n + " total treadmill miles", "mi");
+    const miA = tiers("Walking", "mi", "🚶", [10, 20, 50, 100, 250, 500], (n) => n + " Miles Walked", (n) => "Log " + n + " total walking miles", "mi");
     const woA = tiers("Workouts", "wo", "💪", [1, 10, 25, 50, 100, 250], (n) => n === 1 ? "First Workout" : n + " Workouts", (n) => "Complete " + n + " guided workout" + (n === 1 ? "" : "s"), "");
     const yoA = tiers("Workouts", "yo", "🧘", [5, 25, 50], (n) => n + " Yoga Sessions", (n) => "Complete " + n + " yoga sessions", "");
     const brA = tiers("Workouts", "burn", "⚡", [5000, 25000, 50000, 100000], (n) => (n / 1000) + "K Calories Burned", (n) => "Burn " + n.toLocaleString() + " exercise calories in total", "cal");
@@ -1740,6 +1769,16 @@
         DB.lastWalk = { min, mph, incline: inc }; dd.rest = false;
         save(); render(); toast("Walk logged: day is green"); break;
       }
+      case "walkKind": S.walkKind = v; DB.lastWalkKind = v; save(); render(); break;
+      case "addOutdoor": {
+        const w = readOutdoor();
+        if (!(w.min > 0 && w.min < 600) || !(w.mph > 0 && w.mph < 8)) { toast(w.mph >= 8 ? "That distance is too fast for a walk. Check minutes and miles." : "Enter how many minutes you walked."); return; }
+        const dd = d(); dd.walks = dd.walks || [];
+        const miles = w.dist > 0 ? Math.round(w.dist * 100) / 100 : Math.round((w.min / 60) * w.mph * 100) / 100;
+        dd.walks.push({ id: uid(), kind: "outdoor", min: w.min, mph: w.mph, grade: w.grade, incline: w.grade, miles, cal: walkBurn(w.min, w.mph, w.grade, weightLbOn(S.date)), at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) });
+        DB.lastOutdoor = { min: w.min, mph: PACES.some((p) => +p[0] === w.mph) ? w.mph : 3, grade: w.grade }; dd.rest = false;
+        save(); render(); toast("Walk logged: day is green"); break;
+      }
       case "delWalk": { const dd = d(); dd.walks = (dd.walks || []).filter((w) => w.id !== v); save(); render(); break; }
       case "addDrink": drinkModal(); break;
       case "pickDrink": {
@@ -1774,7 +1813,6 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
-      case "setSteps": { const n = parseInt($("#stepIn").value, 10); if (!(n >= 0 && n < 200000)) { toast("Enter a number of steps"); break; } const before = stepsOf(peekDay(S.date)); day(S.date).steps = n; save(); render(); toast(n >= stepGoal() && before < stepGoal() ? "👟 Step goal reached!" : "Steps saved"); break; }
       case "msSite": if (MS && MS.switchSite) MS.switchSite(); break;
       case "msOpen": if (MS && MS.openSteps) MS.openSteps(); break;
       case "addEx": addExModal(); break;
@@ -1849,6 +1887,9 @@
       const q = parseFloat(e.target.value) || 0;
       $("#eCal").value = Math.round(MCTX.perCal * q);
       if ($("#eP")) $("#eP").value = Math.round(MCTX.perP * q);
+    }
+    if (["owMin", "owPace", "owTer", "owDist"].includes(e.target.id)) {
+      const w = readOutdoor(); $("#owEst").textContent = w.mph > 0 && w.mph < 8 ? "≈ " + walkBurn(w.min, w.mph, w.grade, weightLbOn(S.date)) + " cal burned" + (w.dist > 0 ? " · " + w.mph + " mph" : "") : "Check minutes and distance";
     }
     if (["wkMin", "wkMph", "wkInc"].includes(e.target.id)) {
       const est = walkBurn(parseFloat($("#wkMin").value) || 0, parseFloat($("#wkMph").value) || 0, parseFloat($("#wkInc").value) || 0, weightLbOn(S.date));

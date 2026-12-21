@@ -297,3 +297,8 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .stepin input { flex: 1; min-width: 0; }
 .seg.seg6 { grid-template-columns: repeat(4, 1fr); }
 .seg.seg6 button { font-size: 12px; }
+
+/* v28: My Walks */
+.walkseg { margin: 10px 0 8px; }
+.walkin2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.walkin2 .field input, .walkin2 .field select { min-width: 0; width: 100%; box-sizing: border-box; }
