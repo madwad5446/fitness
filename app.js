@@ -43,7 +43,7 @@
   }
   function save() {
     PLAN_CACHE = {};
-    try { localStorage.setItem(KEY, JSON.stringify(DB)); }
+    try { localStorage.setItem(KEY, JSON.stringify(DB)); pushWidget(); }
     catch (e) { alert("Could not save data: " + e.message); }
   }
   const day = (date) => (DB.days[date] = DB.days[date] || {});
@@ -81,6 +81,67 @@
   const credit = (d, date) => Math.round((burned(d, date) * exPct()) / 100);
   const netCal = (d, date) => totalCal(d) - credit(d, date);
   const waterGoal = () => DB.settings.waterGoal || 64;
+  const stepGoal = () => DB.settings.stepGoal || 6000;
+  const stepsOf = (d) => +d.steps || 0;
+  const MS = window.MaderSteps || null; // present when Fit Journey runs inside the Mader Steps Android app
+  const STEPS_APK = "https://github.com/madwad5446/steps/releases/latest";
+  const fmtN = (n) => Math.round(n).toLocaleString();
+  function heightIn() { const p = DB.settings.profile; return p ? Math.round((p.ft || 0) * 12 + (p.inch || 0)) : 73; }
+  function stepMiles(n) { const h = heightIn() || 69; return (n * h * 0.415) / 63360; }
+  // Pull step counts from Mader Steps into Fit Journey days.
+  function syncSteps() {
+    if (!MS) return false;
+    let changed = false;
+    try {
+      if (!DB.settings.stepGoal) { DB.settings.stepGoal = MS.getStepGoal() || 6000; changed = true; }
+      const from = DB.settings.stepsSynced && DB.settings.stepsSynced > addDays(today(), -60) ? addDays(DB.settings.stepsSynced, -1) : addDays(today(), -400);
+      const got = JSON.parse(MS.getStepsRange(from < DB.settings.startDate ? DB.settings.startDate : from, today()) || "{}");
+      Object.keys(got).forEach((dt) => { if (stepsOf(peekDay(dt)) !== got[dt]) { day(dt).steps = got[dt]; changed = true; } });
+      DB.settings.stepsSynced = today();
+    } catch (e) {}
+    return changed;
+  }
+  // Apply taps made on the home screen widget (water, supplements).
+  function takeWidgetTaps() {
+    if (!MS) return false;
+    let list = [];
+    try { list = JSON.parse(MS.takePending() || "[]"); } catch (e) {}
+    list.forEach((a) => {
+      const dd = day(a.d || today());
+      if (a.t === "water") dd.water = Math.max(0, (+dd.water || 0) + (+a.v || 0));
+      if (a.t === "supp") dd.supp = !!a.v;
+    });
+    return list.length > 0;
+  }
+  let pushTimer = null;
+  function pushWidget() {
+    if (!MS) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      try {
+        const t = today(), d = peekDay(t), plan = buildPlan(t), w = d.workout || {}, ch = w.checks || {};
+        let tot = 0, done = 0; plan.blocks.forEach((b) => b.items.forEach((i) => { tot++; if (ch[i.key]) done++; }));
+        const goal = DB.settings.calGoal, cr = credit(d, t), eaten = totalCal(d);
+        MS.pushSummary(JSON.stringify({
+          date: t, eaten, calGoal: goal, budget: goal + cr, left: goal + cr - eaten,
+          protein: Math.round(protein(d)), proteinGoal: DB.settings.proteinGoal,
+          water: waterOz(d), waterGoal: waterGoal(), supp: !!d.supp,
+          exTitle: plan.type === "rest" ? (d.rest ? "Rest day ✓" : "Rest day") : plan.title.replace(/:.*/, ""),
+          exDone: isActive(d), exCal: burned(d, t), exPct: tot ? Math.round((done / tot) * 100) : 0,
+        }));
+        const lw = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+        MS.setProfile(heightIn(), lw ? Math.round(lw.lb) : 0);
+        MS.setStepGoal(stepGoal());
+        if (DB.settings.widget) MS.setWidgetConfig(JSON.stringify(DB.settings.widget));
+      } catch (e) {}
+    }, 250);
+  }
+  window.fjResume = function () { const a = syncSteps(), b = takeWidgetTaps(); if (a || b) { save(); render(); } else pushWidget(); };
+  window.fjBack = function () {
+    if ($("#modal").classList.contains("show")) { closeModal(); return true; }
+    if (S.tab !== "today") { S.tab = "today"; render(); window.scrollTo(0, 0); return true; }
+    return false;
+  };
   const waterOz = (d) => +d.water || 0;
   function protein(d) { return (d.food || []).reduce((a, f) => a + (f.p || 0), 0); }
 
@@ -354,6 +415,7 @@
     const b = burned(d, S.date);
     h += '<div class="card hero wk-hero tap" data-a="tab" data-v="workout"><div class="row"><div><div class="label">Workout</div><div class="big">' + esc(plan.title) + "</div>" + (b ? '<div class="sub">🔥 ' + b + " cal burned</div>" : "") + "</div>" + status + "</div></div>";
     h += calCard(d, S.date, true);
+    h += stepsCard(d);
     // weight quick card
     const lastW = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     h += '<div class="card"><div class="label">Weight</div><div class="row"><div class="big">' + (lastW ? lastW.lb + " <small>lb on " + esc(fmtDate(lastW.date)) + "</small>" : "<small>No weigh-ins yet</small>") +
@@ -364,6 +426,29 @@
     return h;
   }
 
+  const W_ITEMS = [["steps", "👟 Steps"], ["cal", "🍽 Calories"], ["pro", "🥩 Protein"], ["water", "💧 Water"], ["supp", "💊 Supplements"], ["ex", "💪 Exercise"], ["buttons", "Quick buttons (+8 oz water, supplements taken)"]];
+  function widgetCfg() { const d = { steps: true, cal: true, pro: false, water: true, supp: true, ex: true, buttons: true }; return Object.assign(d, DB.settings.widget || {}); }
+  function widgetSettings() {
+    const c = widgetCfg();
+    let h = '<div class="card"><h2>📱 Home screen widget</h2>';
+    if (!MS) return h + '<p class="muted">Install the <a href="' + STEPS_APK + '" target="_blank" rel="noopener">Mader Steps Android app</a> to count steps automatically and add a Fit Journey widget to your home screen. Then open Fit Journey from its icon and move your data over with Backup and Restore below.</p></div>';
+    h += '<p class="muted">Long-press your home screen, tap Widgets, and add <b>Fit Journey today</b> from Mader Steps. Drag its edges to resize: short widgets show one line of icons, taller ones show rows with progress bars. Choose what it shows:</p>';
+    W_ITEMS.forEach(([k, l]) => { h += '<label class="switch"><input type="checkbox" class="wcfg" data-k="' + k + '"' + (c[k] ? " checked" : "") + "> <span>" + l + "</span></label>"; });
+    h += '<div class="row gap"><button class="btn ghost" data-a="msOpen">Open Mader Steps</button><button class="btn ghost" data-a="msSite">Switch Fit Journey link</button></div></div>';
+    return h;
+  }
+  function stepsCard(d) {
+    const n = stepsOf(d), g = stepGoal(), pct = Math.min(100, Math.round((n / g) * 100));
+    const mi = stepMiles(n);
+    let h = '<div class="card stepcard"><div class="row"><div><div class="label">👟 Steps</div><div class="big">' + fmtN(n) + " <small>/ " + fmtN(g) + "</small></div></div>" +
+      '<div class="r">' + (n >= g ? '<span class="tag green">Goal met</span>' : '<span class="muted">' + fmtN(g - n) + " to go</span>") + "</div></div>" +
+      '<div class="bar"><div class="fill steps" style="width:' + pct + '%"></div></div>' +
+      '<div class="muted small">' + mi.toFixed(2) + " mi · about " + fmtN(metBurn(3.3, n / 100, weightLbOn(S.date))) + " cal (not added to your calorie budget, so treadmill walks are not counted twice)</div>";
+    if (MS) h += '<div class="muted small">Counted automatically by Mader Steps' + (S.date === today() ? ". Updates when you open Fit Journey." : ".") + "</div>";
+    else h += '<div class="row gap stepin"><input id="stepIn" type="number" inputmode="numeric" placeholder="Steps for this day"><button class="btn" data-a="setSteps">Save</button></div>' +
+      '<div class="muted small">Type steps from your phone\'s health app, or <a href="' + STEPS_APK + '" target="_blank" rel="noopener">get the Mader Steps Android app</a> to count them automatically and add a home screen widget.</div>';
+    return h + "</div>";
+  }
   function statsStart() {
     const t = today(), r = S.sRange, start = DB.settings.startDate;
     let st = start;
@@ -399,13 +484,15 @@
       "<div><b>" + of(dry) + "</b><span>alcohol-free days</span></div></div>" + extraStats(st, t);
   }
   function habitStats(st, t) {
-    let n = 0, wDays = 0, oz = 0, logged = 0, sp = 0;
+    let n = 0, wDays = 0, oz = 0, logged = 0, sp = 0, stDays = 0, stTot = 0, stLogged = 0;
     for (let x = st; x <= t; x = addDays(x, 1)) {
       const d = peekDay(x), w = waterOz(d); n++;
       if (w) { logged++; oz += w; } if (w >= waterGoal()) wDays++; if (d.supp) sp++;
+      const sn = stepsOf(d); if (sn) { stLogged++; stTot += sn; } if (sn >= stepGoal()) stDays++;
     }
-    if (!logged && !sp) return "";
-    return '<h3>Water and supplements</h3><div class="stats stats3">' + stat(wDays + "/" + n, "days water goal met") + stat(logged ? Math.round(oz / logged) + " oz" : "-", "avg water (days logged)") + stat(sp + "/" + n, "supplement days") + "</div>";
+    const stepHtml = stLogged ? '<h3>Steps</h3><div class="stats stats3">' + stat(stDays + "/" + n, "days step goal met") + stat(fmtN(stTot / stLogged), "avg steps (days logged)") + stat(stepMiles(stTot).toFixed(1), "miles walked (steps)") + "</div>" : "";
+    if (!logged && !sp) return stepHtml;
+    return '<h3>Water and supplements</h3><div class="stats stats3">' + stat(wDays + "/" + n, "days water goal met") + stat(logged ? Math.round(oz / logged) + " oz" : "-", "avg water (days logged)") + stat(sp + "/" + n, "supplement days") + "</div>" + stepHtml;
   }
   function extraStats(st, t) {
     // weight
@@ -584,6 +671,7 @@
   }
   function applyScreenOn() { keepAwake(!document.hidden && DB.settings.keepScreenOn !== false); }
   async function keepAwake(on) {
+    if (MS && MS.keepScreenOn) { try { MS.keepScreenOn(!!on); } catch (e) {} return; }
     try {
       if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener("release", () => (wakeLock = null)); }
       if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
@@ -923,6 +1011,10 @@
     const gal = tiers("Hydration", "gal", "🌊", [10, 50, 100, 250], (n) => n + " Gallons", (n) => "Drink " + n + " gallons of water in total", "gal");
     const spS = tiers("Supplements", "sp", "💊", [3, 7, 14, 30, 60, 90, 180, 365], (n) => n + "-Day Vitamin Streak", (n) => "Take your supplements " + n + " days in a row", "days");
     const spD = tiers("Supplements", "spd", "✅", [30, 100, 250], (n) => n + " Vitamin Days", (n) => "Take your supplements on " + n + " days in total", "days");
+    const stS = tiers("Steps", "st", "👟", [3, 7, 14, 30, 60, 90, 180, 365], (n) => n + "-Day Step Streak", (n) => "Hit your step goal " + n + " days in a row", "days");
+    const stB = tiers("Steps", "stb", "🚀", [10000, 15000, 20000, 25000], (n) => fmtN(n) + "-Step Day", (n) => "Walk " + fmtN(n) + " steps in one day", "steps");
+    const stT = tiers("Steps", "stt", "🗺️", [100000, 250000, 500000, 1000000, 2500000, 5000000], (n) => (n >= 1000000 ? n / 1000000 + " Million" : n / 1000 + "K") + " Steps", (n) => "Walk " + fmtN(n) + " steps in total", "steps");
+    let stRun = 0, stBest = 0, stTot = 0;
     let waRun = 0, waDays = 0, oz = 0, spRun = 0, spDays = 0;
     const hit = (list, v, date) => list.forEach((a) => { a.val = Math.max(a.val, v); if (!a.date && v >= a.target) a.date = date; });
     let exRun = 0, missWeek = null, calRun = 0, dryRun = 0, logRun = 0, wo = 0, yo = 0, burnT = 0, miles = 0, pro = 0, mons = 0, pw = 0, wkPerfect = true;
@@ -954,6 +1046,9 @@
       hit(waS, waRun, x); hit(waD, waDays, x); hit(gal, Math.round((oz / 128) * 10) / 10, x);
       if (d.supp) { spRun++; spDays++; } else if (!isT) spRun = 0;
       hit(spS, spRun, x); hit(spD, spDays, x);
+      const sn = stepsOf(d); stTot += sn; stBest = Math.max(stBest, sn);
+      if (sn >= stepGoal()) stRun++; else if (!isT) stRun = 0;
+      hit(stS, stRun, x); hit(stB, stBest, x); hit(stT, stTot, x);
     }
     const ws = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
     if (ws.length) {
@@ -997,7 +1092,7 @@
 
   function viewCalendar() {
     let h = header("Tracker", false);
-    h += '<div class="seg seg6">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
+    h += '<div class="seg seg6">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["steps", "👟 Steps"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
     if (S.calMode === "awards") return h + viewAwards();
     h += '<div class="yearnav"><button data-a="year" data-v="-1">‹</button><b>' + S.calYear + '</b><button data-a="year" data-v="1">›</button></div>';
     const legend = {
@@ -1006,11 +1101,12 @@
       drinks: [["green", "0 drinks"], ["yellow", "1-3 drinks"], ["red", "4+ drinks"]],
       water: [["green", "Goal met (" + waterGoal() + " oz)"], ["yellow", "Half or more"], ["red", "Under half"], ["gray", "None logged"]],
       supp: [["green", "Taken"], ["gray", "Not taken"]],
+      steps: [["green", "Goal met (" + fmtN(stepGoal()) + ")"], ["yellow", "Half or more"], ["red", "Under half"], ["gray", "None logged"]],
     }[S.calMode];
     h += '<div class="legend">' + legend.map(([c, l]) => '<span><i class="c-' + c + '"></i>' + esc(l) + "</span>").join("") + "</div>";
     h += '<div class="months">';
     const t = today(), st = DB.settings.startDate;
-    S.habitStart = Object.keys(DB.days).filter((k) => (S.calMode === "water" ? waterOz(DB.days[k]) > 0 : DB.days[k].supp)).sort()[0] || t;
+    S.habitStart = Object.keys(DB.days).filter((k) => (S.calMode === "water" ? waterOz(DB.days[k]) > 0 : S.calMode === "steps" ? stepsOf(DB.days[k]) > 0 : DB.days[k].supp)).sort()[0] || t;
     let counts = { green: 0, yellow: 0, red: 0, blue: 0, gray: 0 };
     const nowD = parse(t), stD = parse(st);
     let lastM = S.calYear < nowD.getFullYear() ? 11 : S.calYear === nowD.getFullYear() ? nowD.getMonth() : -1;
@@ -1037,6 +1133,7 @@
     h += "</div>";
     h += '<div class="card"><div class="stats">' +
       (S.calMode === "exercise" ? stat(counts.green, "exercise days") + stat(counts.blue, "rest days") + stat(counts.red, "missed")
+        : S.calMode === "steps" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
         : S.calMode === "water" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
         : S.calMode === "supp" ? stat(counts.green, "days taken") + stat(counts.gray, "days missed") + stat(counts.green + counts.gray ? Math.round((counts.green / (counts.green + counts.gray)) * 100) + "%" : "-", "consistency")
         : stat(counts.green, "green") + stat(counts.yellow, "yellow") + stat(counts.red, "red")) + "</div></div>";
@@ -1057,7 +1154,8 @@
       if (!(d.food && d.food.length) && !(d.drinks && d.drinks.length)) return ds === t ? "pending" : "gray";
       return calClass(netCal(d, ds));
     }
-    if ((S.calMode === "water" || S.calMode === "supp") && (!S.habitStart || ds < S.habitStart)) return "none";
+    if ((S.calMode === "water" || S.calMode === "supp" || S.calMode === "steps") && (!S.habitStart || ds < S.habitStart)) return "none";
+    if (S.calMode === "steps") { const n = stepsOf(d); if (!n) return ds === t ? "pending" : "gray"; return n >= stepGoal() ? "green" : n >= stepGoal() / 2 ? "yellow" : "red"; }
     if (S.calMode === "water") { const w = waterOz(d); if (!w) return ds === t ? "pending" : "gray"; return w >= waterGoal() ? "green" : w >= waterGoal() / 2 ? "yellow" : "red"; }
     if (S.calMode === "supp") return d.supp ? "green" : ds === t ? "pending" : "gray";
     const n = drinkCount(d);
@@ -1072,6 +1170,7 @@
       '<p class="muted">Base goal for 6\'1", 215 lb, age 44 on a non-exercise day: about 2,300 burned minus a 500 calorie deficit = 1,800. Logged walks and workouts are added on top each day, so exercise is never counted twice. Lower the goal by 50-75 for about every 10 lb lost, and stay above 1,700.</p>' +
       '<label class="field">Daily protein goal (g)<input type="number" inputmode="numeric" id="sPro" value="' + s.proteinGoal + '"></label>' +
       '<label class="field">Daily water goal (oz)<input type="number" inputmode="numeric" id="sWater" value="' + (s.waterGoal || 64) + '"></label>' +
+      '<label class="field">Daily step goal<input type="number" inputmode="numeric" id="sSteps" value="' + stepGoal() + '"></label>' +
       '<p class="muted">64 oz (8 cups) is a common baseline. Many active adults aim for about half their body weight in ounces, more on workout days and in hot weather.</p>' +
       '<label class="field">Exercise calories added back to your budget (100% recommended; estimates already exclude resting burn)<select id="sEx">' + [100, 75, 50, 0].map((p) => '<option value="' + p + '"' + (exPct() === p ? " selected" : "") + ">" + p + "%</option>").join("") + "</select></label>" +
       '<label class="switch"><input type="checkbox" id="sAlc" ' + (s.alcoholCounts ? "checked" : "") + '> <span>Alcohol calories count toward the daily total</span></label>' +
@@ -1082,6 +1181,7 @@
     h += '<div class="card"><h2>AI food estimates</h2><p class="muted">Describe any food and get calories and protein from Google Gemini\'s free tier. Needs internet and a free API key from aistudio.google.com (no credit card). The key stays on this phone and is never included in backups. Google may use free-tier requests to improve its products.</p>' +
       '<label class="field">Gemini API key<input id="sKey" type="password" autocomplete="off" placeholder="AIza..." value="' + esc(k) + '"></label>' +
       '<div class="row gap"><button class="btn" data-a="saveAIKey">Save key</button><button class="btn ghost" data-a="testAIKey">Test</button></div><p class="muted" id="keyStatus">' + (k ? "A key is saved." : "No key saved.") + "</p></div>";
+    h += widgetSettings();
     h += '<div class="card"><h2>Backup and transfer</h2><p class="muted">Your data is stored on this phone and survives closing the app and rebooting. Back up every couple of weeks, and before switching phones. On a new phone, install the app and tap Restore.</p>' +
       '<p>Last backup: <b>' + (s.lastBackup ? esc(fmtDate(s.lastBackup.slice(0, 10))) : "never") + "</b></p>" +
       '<button class="btn wide" data-a="backup">⬇ Back up now (save file)</button>' +
@@ -1478,6 +1578,11 @@
   }
   function markBackup() { DB.settings.lastBackup = new Date().toISOString(); save(); render(); }
   function doBackup() {
+    if (MS && MS.saveFile) {
+      const where = MS.saveFile("fitjourney-backup-" + today() + ".json", JSON.stringify({ app: "FitJourney", exported: new Date().toISOString(), data: DB }, null, 1));
+      if (where) { markBackup(); toast("Backup saved to " + where); } else toast("Could not save the backup");
+      return;
+    }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(backupBlob());
     a.download = "fitjourney-backup-" + today() + ".json";
@@ -1669,6 +1774,9 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
+      case "setSteps": { const n = parseInt($("#stepIn").value, 10); if (!(n >= 0 && n < 200000)) { toast("Enter a number of steps"); break; } const before = stepsOf(peekDay(S.date)); day(S.date).steps = n; save(); render(); toast(n >= stepGoal() && before < stepGoal() ? "👟 Step goal reached!" : "Steps saved"); break; }
+      case "msSite": if (MS && MS.switchSite) MS.switchSite(); break;
+      case "msOpen": if (MS && MS.openSteps) MS.openSteps(); break;
       case "addEx": addExModal(); break;
       case "editEx": editExModal(v); break;
       case "addExSave": {
@@ -1712,6 +1820,7 @@
         if (cal >= 1000 && cal <= 5000) DB.settings.calGoal = cal;
         if (pro >= 0 && pro <= 400) DB.settings.proteinGoal = pro;
         const wg = parseInt($("#sWater").value, 10); if (wg >= 16 && wg <= 300) DB.settings.waterGoal = wg;
+        const sg = parseInt($("#sSteps").value, 10); if (sg >= 500 && sg <= 100000) DB.settings.stepGoal = sg;
         DB.settings.alcoholCounts = $("#sAlc").checked;
         DB.settings.exercisePct = parseInt($("#sEx").value, 10);
         DB.settings.keepScreenOn = $("#sScreen").checked; applyScreenOn();
@@ -1775,6 +1884,7 @@
     }
     if (e.target.id === "exPick") { MCTX.exId = e.target.value; $("#exCue").textContent = EX[MCTX.exId].c; $("#exFormWrap").innerHTML = exForm(MCTX.exId, null, "", ""); updateExPrev(); }
     if (["exSets", "exReps", "exSecs", "exEach"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); }
+    if (e.target.classList && e.target.classList.contains("wcfg")) { const c = widgetCfg(); c[e.target.dataset.k] = e.target.checked; DB.settings.widget = c; save(); toast("Widget updated"); }
     if (e.target.id === "planDiet") { S.rf.diet = e.target.value; S.planShuffle = 0; planModal(); }
     if (e.target.id === "pantryDiet") { S.rf.diet = e.target.value; pantryModal(); }
     if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }
@@ -1796,7 +1906,9 @@
     applyScreenOn();
     if (!document.hidden && today() !== lastToday) { if (S.date === lastToday) S.date = today(); lastToday = today(); render(); }
   });
+  if (MS) { syncSteps(); takeWidgetTaps(); save(); setInterval(() => { if (!document.hidden) window.fjResume(); }, 30000); }
   render();
   applyScreenOn();
   document.addEventListener("pointerdown", () => { if (!wakeLock) applyScreenOn(); }, { passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && MS) window.fjResume(); });
 })();

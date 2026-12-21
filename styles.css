@@ -289,3 +289,11 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .exform .field input { min-width: 0; width: 100%; box-sizing: border-box; }
 .excalc { background: #fff1f2; border-radius: 10px; padding: 10px; margin: 8px 0; text-align: center; color: #9f1239; }
 .btn.danger { color: #b91c1c; }
+
+/* v27: steps */
+.stepcard { background: linear-gradient(160deg, #f0fdfa 0%, #ccfbf1 100%); border: 1px solid #99f6e4; }
+.stepcard .label { color: #0f766e; }
+.fill.steps { background: linear-gradient(90deg, #2dd4bf, #0d9488); }
+.stepin input { flex: 1; min-width: 0; }
+.seg.seg6 { grid-template-columns: repeat(4, 1fr); }
+.seg.seg6 button { font-size: 12px; }
