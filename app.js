@@ -383,11 +383,40 @@
     const pct = Math.min(100, goal ? (val / goal) * 100 : 0);
     return '<div class="bar"><div class="fill ' + (cls || "") + '" style="width:' + pct + '%"></div></div>';
   }
+  // ---------- adjustable tracker colors ----------
+  const COLOR_DEF = {
+    exercise: { by: "done", g: 30, y: 15 },
+    calories: { g: 0, y: 200 },
+    drinks: { g: 0, y: 3 },
+    water: { g: 100, y: 50 },
+    steps: { g: 100, y: 50 },
+  };
+  const EX_DEF = { min: { g: 30, y: 15 }, cal: { g: 200, y: 100 } };
+  function colorCfg(mode) { return Object.assign({}, COLOR_DEF[mode], ((DB.settings.colors || {})[mode]) || {}); }
   function calClass(total) {
-    const g = DB.settings.calGoal;
-    if (total <= g) return "green";
-    if (total <= g + 200) return "yellow";
+    const g = DB.settings.calGoal, c = colorCfg("calories");
+    if (total <= g + c.g) return "green";
+    if (total <= g + c.y) return "yellow";
     return "red";
+  }
+  // Exercise minutes for a day: walks plus the workout exercises you checked (or the whole plan once completed).
+  function exMinutes(ds) {
+    const d = peekDay(ds), w = d.workout || {};
+    let m = (d.walks || []).reduce((a, x) => a + (+x.min || 0), 0);
+    const ch = w.checks || {};
+    const any = Object.keys(ch).some((k) => ch[k]);
+    if (w.done || any) {
+      const plan = buildPlan(ds), items = [];
+      plan.blocks.forEach((b) => b.items.forEach((i) => items.push(i)));
+      const ticked = items.filter((i) => ch[i.key]);
+      // Older completed workouts were checked off against an earlier plan layout, so if few checks line up, count the full plan.
+      const use = w.done ? (ticked.length >= items.length / 2 ? ticked : items) : ticked;
+      let wm = 0; use.forEach((i) => (wm += i.min || 0));
+      // Active time leaves out moving between exercises, so a finished session counts at least its planned length.
+      if (w.done && plan.type !== "rest") wm = Math.max(wm, ((LV_CFG[plan.lv] || LV_CFG.N).min * use.length) / Math.max(1, items.length));
+      m += wm;
+    }
+    return Math.round(m);
   }
 
   // ---------- calorie summary card ----------
@@ -869,6 +898,29 @@
     }
     return ["🏃 Treadmill · " + w.min + " min · " + w.mph + " mph · " + w.incline + "% incline", (w.miles != null ? w.miles + " mi · " : "") + "logged " + esc(w.at || "")];
   }
+
+  function colorsModal() {
+    const mode = S.calMode, c = colorCfg(mode);
+    const num = (id, v, lbl, step) => '<label class="field">' + lbl + '<input id="' + id + '" type="number" inputmode="decimal" step="' + (step || 1) + '" value="' + v + '"></label>';
+    let h = "<h2>🎨 Tracker colors</h2>";
+    if (mode === "exercise") {
+      h += '<label class="field">Measure exercise by<select id="coBy" class="psel">' + [["done", "Workout done or walk logged"], ["min", "Minutes of exercise"], ["cal", "Calories burned"]].map(([k, l]) => '<option value="' + k + '"' + (c.by === k ? " selected" : "") + ">" + l + "</option>").join("") + "</select></label>";
+      const u = c.by === "cal" ? "calories" : "minutes";
+      h += c.by === "done" ? '<p class="muted">Green when you complete a workout or log a walk, blue for a rest day, red when the day is missed. Pick minutes or calories to set your own levels.</p>'
+        : '<div class="row gap exform2">' + num("coG", c.g, "Green: at least (" + u + ")") + num("coY", c.y, "Yellow: at least (" + u + ")") + "</div>" +
+          '<p class="muted">Below yellow is red. Minutes count your walks plus the workout exercises you checked off. A logged rest day stays blue unless you reach green.</p>';
+    } else if (mode === "calories") {
+      h += '<p class="muted">Compared with your net calories (eaten minus exercise credit) and your ' + DB.settings.calGoal + " goal.</p>" +
+        '<div class="row gap exform2">' + num("coG", c.g, "Green: up to this many over goal") + num("coY", c.y, "Yellow: up to this many over goal") + "</div>" +
+        '<p class="muted">Use a negative green number to require being under goal (for example −100). Anything past yellow is red.</p>';
+    } else if (mode === "drinks") {
+      h += '<div class="row gap exform2">' + num("coG", c.g, "Green: at most (drinks)") + num("coY", c.y, "Yellow: at most (drinks)") + "</div><p class=\"muted\">More than the yellow number is red.</p>";
+    } else {
+      h += '<div class="row gap exform2">' + num("coG", c.g, "Green: at least (% of goal)") + num("coY", c.y, "Yellow: at least (% of goal)") + "</div><p class=\"muted\">Below yellow is red. Your goal is set in Settings.</p>";
+    }
+    h += '<button class="btn wide green" data-a="colorsSave">Save colors</button><button class="btn wide ghost" data-a="colorsReset">Reset to defaults</button>';
+    openModal(h);
+  }
   function walkCard(date) {
     const d = peekDay(date), walks = d.walks || [], lb = weightLbOn(date);
     const last = DB.lastWalk || { min: 30, mph: 3.0, incline: 5 };
@@ -1124,15 +1176,21 @@
     h += '<div class="seg seg6">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["steps", "👟 Steps"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
     if (S.calMode === "awards") return h + viewAwards();
     h += '<div class="yearnav"><button data-a="year" data-v="-1">‹</button><b>' + S.calYear + '</b><button data-a="year" data-v="1">›</button></div>';
+    const ce = colorCfg("exercise"), cc = colorCfg("calories"), cd = colorCfg("drinks"), cw = colorCfg("water"), cs = colorCfg("steps");
+    const exU = ce.by === "min" ? " min" : " cal";
+    const pctTxt = (p, goal, unit) => (p === 100 ? "Goal met (" + goal + unit + ")" : p + "% of goal (" + Math.round((goalNum(goal) * p) / 100).toLocaleString() + unit + ")");
+    const goalNum = (g) => +String(g).replace(/,/g, "");
     const legend = {
-      exercise: [["green", "Exercised"], ["blue", "Rest day"], ["red", "Missed"], ["none", "Before start / future"]],
-      calories: [["green", "At or under " + DB.settings.calGoal], ["yellow", "1-200 over"], ["red", "201+ over"], ["gray", "Nothing logged"]],
-      drinks: [["green", "0 drinks"], ["yellow", "1-3 drinks"], ["red", "4+ drinks"]],
-      water: [["green", "Goal met (" + waterGoal() + " oz)"], ["yellow", "Half or more"], ["red", "Under half"], ["gray", "None logged"]],
-      supp: [["green", "Taken"], ["gray", "Not taken"]],
-      steps: [["green", "Goal met (" + fmtN(stepGoal()) + ")"], ["yellow", "Half or more"], ["red", "Under half"], ["gray", "None logged"]],
+      exercise: ce.by === "done" ? [["green", "Exercised"], ["blue", "Rest day"], ["red", "Missed"], ["none", "Before start / future"]]
+        : [["green", ce.g + exU + " or more"], ["yellow", ce.y + "-" + (ce.g - 1) + exU], ["red", "Under " + ce.y + exU], ["blue", "Rest day"]],
+      calories: [["green", cc.g === 0 ? "At or under " + DB.settings.calGoal : cc.g > 0 ? "Up to " + cc.g + " over" : "At least " + -cc.g + " under"], ["yellow", "Up to " + cc.y + " over"], ["red", "More than " + cc.y + " over"], ["gray", "Nothing logged"]],
+      drinks: [["green", cd.g === 0 ? "0 drinks" : "Up to " + cd.g + (cd.g === 1 ? " drink" : " drinks")], ["yellow", cd.y === cd.g + 1 ? cd.y + " drinks" : (cd.g + 1) + "-" + cd.y + " drinks"], ["red", (cd.y + 1) + "+ drinks"]],
+      water: [["green", pctTxt(cw.g, waterGoal(), " oz")], ["yellow", cw.y + "% or more"], ["red", "Under " + cw.y + "%"], ["gray", "None logged"]],
+      supp: [["green", "Taken"], ["red", "Missed"]],
+      steps: [["green", pctTxt(cs.g, fmtN(stepGoal()), "")], ["yellow", cs.y + "% or more"], ["red", "Under " + cs.y + "%"], ["gray", "None logged"]],
     }[S.calMode];
     h += '<div class="legend">' + legend.map(([c, l]) => '<span><i class="c-' + c + '"></i>' + esc(l) + "</span>").join("") + "</div>";
+    if (COLOR_DEF[S.calMode]) h += '<button class="btn ghost colorsbtn" data-a="colors">🎨 Change what counts as green, yellow and red</button>';
     h += '<div class="months">';
     const t = today(), st = DB.settings.startDate;
     S.habitStart = Object.keys(DB.days).filter((k) => (S.calMode === "water" ? waterOz(DB.days[k]) > 0 : S.calMode === "steps" ? stepsOf(DB.days[k]) > 0 : DB.days[k].supp)).sort()[0] || t;
@@ -1161,10 +1219,10 @@
     }
     h += "</div>";
     h += '<div class="card"><div class="stats">' +
-      (S.calMode === "exercise" ? stat(counts.green, "exercise days") + stat(counts.blue, "rest days") + stat(counts.red, "missed")
+      (S.calMode === "exercise" ? stat(counts.green, colorCfg("exercise").by === "done" ? "exercise days" : "green days") + (colorCfg("exercise").by === "done" ? "" : stat(counts.yellow, "yellow days")) + stat(counts.blue, "rest days") + stat(counts.red, "missed")
         : S.calMode === "steps" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
         : S.calMode === "water" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
-        : S.calMode === "supp" ? stat(counts.green, "days taken") + stat(counts.gray, "days missed") + stat(counts.green + counts.gray ? Math.round((counts.green / (counts.green + counts.gray)) * 100) + "%" : "-", "consistency")
+        : S.calMode === "supp" ? stat(counts.green, "days taken") + stat(counts.red, "days missed") + stat(counts.green + counts.red ? Math.round((counts.green / (counts.green + counts.red)) * 100) + "%" : "-", "consistency")
         : stat(counts.green, "green") + stat(counts.yellow, "yellow") + stat(counts.red, "red")) + "</div></div>";
     h += '<p class="muted center">Tap any day to open and edit it.</p>';
     return h;
@@ -1175,8 +1233,16 @@
     if (ds < st || ds > t) return "none";
     const d = peekDay(ds);
     if (S.calMode === "exercise") {
-      if (isActive(d)) return "green";
+      const c = colorCfg("exercise");
+      if (c.by === "done") {
+        if (isActive(d)) return "green";
+        if (d.rest) return "blue";
+        return ds === t ? "pending" : "red";
+      }
+      const v = c.by === "min" ? exMinutes(ds) : burned(d, ds);
+      if (v >= c.g) return "green";
       if (d.rest) return "blue";
+      if (v >= c.y && v > 0) return "yellow";
       return ds === t ? "pending" : "red";
     }
     if (S.calMode === "calories") {
@@ -1184,11 +1250,11 @@
       return calClass(netCal(d, ds));
     }
     if ((S.calMode === "water" || S.calMode === "supp" || S.calMode === "steps") && (!S.habitStart || ds < S.habitStart)) return "none";
-    if (S.calMode === "steps") { const n = stepsOf(d); if (!n) return ds === t ? "pending" : "gray"; return n >= stepGoal() ? "green" : n >= stepGoal() / 2 ? "yellow" : "red"; }
-    if (S.calMode === "water") { const w = waterOz(d); if (!w) return ds === t ? "pending" : "gray"; return w >= waterGoal() ? "green" : w >= waterGoal() / 2 ? "yellow" : "red"; }
-    if (S.calMode === "supp") return d.supp ? "green" : ds === t ? "pending" : "gray";
-    const n = drinkCount(d);
-    return n === 0 ? "green" : n <= 3 ? "yellow" : "red";
+    if (S.calMode === "steps") { const n = stepsOf(d), c = colorCfg("steps"); if (!n) return ds === t ? "pending" : "gray"; return n >= (stepGoal() * c.g) / 100 ? "green" : n >= (stepGoal() * c.y) / 100 ? "yellow" : ds === t ? "pending" : "red"; }
+    if (S.calMode === "water") { const w = waterOz(d), c = colorCfg("water"); if (!w) return ds === t ? "pending" : "gray"; return w >= (waterGoal() * c.g) / 100 ? "green" : w >= (waterGoal() * c.y) / 100 ? "yellow" : ds === t ? "pending" : "red"; }
+    if (S.calMode === "supp") return d.supp ? "green" : ds === t ? "pending" : "red";
+    const n = drinkCount(d), c = colorCfg("drinks");
+    return n <= c.g ? "green" : n <= c.y ? "yellow" : "red";
   }
 
   function viewMore() {
@@ -1813,6 +1879,23 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
+      case "colors": colorsModal(); break;
+      case "colorsReset": { const all = DB.settings.colors || {}; delete all[S.calMode]; DB.settings.colors = all; save(); closeModal(); render(); toast("Colors reset"); break; }
+      case "colorsSave": {
+        const mode = S.calMode, c = colorCfg(mode);
+        if (mode === "exercise") c.by = $("#coBy").value;
+        const gEl = $("#coG"), yEl = $("#coY");
+        if (gEl && yEl) {
+          let g = parseFloat(gEl.value), y = parseFloat(yEl.value);
+          if (!isFinite(g) || !isFinite(y)) { toast("Enter both numbers"); break; }
+          if (mode === "exercise" || mode === "water" || mode === "steps") { if (y > g) [g, y] = [y, g]; if (y < 0) y = 0; }
+          else { if (y < g) [g, y] = [y, g]; }
+          if (mode === "drinks") { g = Math.max(0, Math.round(g)); y = Math.max(g, Math.round(y)); }
+          c.g = g; c.y = y;
+        }
+        DB.settings.colors = Object.assign({}, DB.settings.colors || {}, { [mode]: c });
+        save(); closeModal(); render(); toast("Tracker colors updated"); break;
+      }
       case "msSite": if (MS && MS.switchSite) MS.switchSite(); break;
       case "msOpen": if (MS && MS.openSteps) MS.openSteps(); break;
       case "addEx": addExModal(); break;
@@ -1926,6 +2009,7 @@
     if (e.target.id === "exPick") { MCTX.exId = e.target.value; $("#exCue").textContent = EX[MCTX.exId].c; $("#exFormWrap").innerHTML = exForm(MCTX.exId, null, "", ""); updateExPrev(); }
     if (["exSets", "exReps", "exSecs", "exEach"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); }
     if (e.target.classList && e.target.classList.contains("wcfg")) { const c = widgetCfg(); c[e.target.dataset.k] = e.target.checked; DB.settings.widget = c; save(); toast("Widget updated"); }
+    if (e.target.id === "coBy") { const c = colorCfg("exercise"); c.by = e.target.value; if (EX_DEF[c.by] && (!DB.settings.colors || !DB.settings.colors.exercise || DB.settings.colors.exercise.by !== c.by)) Object.assign(c, EX_DEF[c.by]); DB.settings.colors = Object.assign({}, DB.settings.colors || {}, { exercise: c }); colorsModal(); }
     if (e.target.id === "planDiet") { S.rf.diet = e.target.value; S.planShuffle = 0; planModal(); }
     if (e.target.id === "pantryDiet") { S.rf.diet = e.target.value; pantryModal(); }
     if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }

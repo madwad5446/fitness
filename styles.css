@@ -302,3 +302,8 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .walkseg { margin: 10px 0 8px; }
 .walkin2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .walkin2 .field input, .walkin2 .field select { min-width: 0; width: 100%; box-sizing: border-box; }
+
+/* v30: adjustable tracker colors */
+.colorsbtn { width: 100%; margin: 4px 0 10px; font-size: 14px; }
+.exform2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.exform2 .field input { min-width: 0; width: 100%; box-sizing: border-box; }
