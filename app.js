@@ -80,6 +80,7 @@
   const exPct = () => (DB.settings.exercisePct == null ? 100 : DB.settings.exercisePct);
   const credit = (d, date) => Math.round((burned(d, date) * exPct()) / 100);
   const netCal = (d, date) => totalCal(d) - credit(d, date);
+  const FI_NAME = "Fuck it day";
   const waterGoal = () => DB.settings.waterGoal || 64;
   const stepGoal = () => DB.settings.stepGoal || 6000;
   const stepsOf = (d) => +d.steps || 0;
@@ -126,7 +127,7 @@
           date: t, eaten, calGoal: goal, budget: goal + cr, left: goal + cr - eaten,
           protein: Math.round(protein(d)), proteinGoal: DB.settings.proteinGoal,
           water: waterOz(d), waterGoal: waterGoal(), supp: !!d.supp,
-          exTitle: plan.type === "rest" ? (d.rest ? "Rest day ✓" : "Rest day") : plan.title.replace(/:.*/, ""),
+          exTitle: d.fuckit ? "🍕 " + FI_NAME : plan.type === "rest" ? (d.rest ? "Rest day ✓" : "Rest day") : plan.title.replace(/:.*/, ""),
           exDone: isActive(d), exCal: burned(d, t), exPct: tot ? Math.round((done / tot) * 100) : 0,
         }));
         const lw = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
@@ -158,7 +159,7 @@
     let restTaken = false;
     for (let x = ws; x < date; x = addDays(x, 1)) {
       const d = peekDay(x);
-      if (d.rest) restTaken = true;
+      if (d.rest || d.fuckit) restTaken = true;
       if (d.workout && d.workout.done) done[CAT[d.workout.type]]++;
     }
     const need = { strength: Math.max(0, 3 - done.strength), yoga: Math.max(0, 2 - done.yoga), mobility: Math.max(0, 1 - done.mobility) };
@@ -443,6 +444,7 @@
     const status = d.workout && d.workout.done ? '<span class="tag green">Completed</span>' : wm ? '<span class="tag green">Walked ' + wm + " min</span>" : d.rest ? '<span class="tag blue">Rest day</span>' : '<span class="tag gray">Not done yet</span>';
     const b = burned(d, S.date);
     h += '<div class="card hero wk-hero tap" data-a="tab" data-v="workout"><div class="row"><div><div class="label">Workout</div><div class="big">' + esc(plan.title) + "</div>" + (b ? '<div class="sub">🔥 ' + b + " cal burned</div>" : "") + "</div>" + status + "</div></div>";
+    h += fuckitCard(d);
     h += calCard(d, S.date, true);
     h += stepsCard(d);
     // weight quick card
@@ -465,6 +467,10 @@
     W_ITEMS.forEach(([k, l]) => { h += '<label class="switch"><input type="checkbox" class="wcfg" data-k="' + k + '"' + (c[k] ? " checked" : "") + "> <span>" + l + "</span></label>"; });
     h += '<div class="row gap"><button class="btn ghost" data-a="msOpen">Open Mader Steps</button><button class="btn ghost" data-a="msSite">Switch Fit Journey link</button></div></div>';
     return h;
+  }
+  function fuckitCard(d) {
+    if (d.fuckit) return '<div class="card fiCard on"><div class="row"><div><div class="fiT">🍕 ' + FI_NAME + '</div><div class="small">Enjoy it. It shows purple on every calendar and pauses your streaks instead of breaking them. Back at it tomorrow.</div></div><button class="btn ghost" data-a="fuckit">Undo</button></div></div>';
+    return '<button class="btn wide fiBtn" data-a="fuckit">🍕 Make today ' + (/^[aeiou]/i.test(FI_NAME) ? "an " : "a ") + FI_NAME + "</button>";
   }
   function stepsCard(d) {
     const n = stepsOf(d), g = stepGoal(), pct = Math.min(100, Math.round((n / g) * 100));
@@ -491,13 +497,14 @@
     for (let x = st; x <= t; x = addDays(x, 1)) {
       n++; const d = peekDay(x);
       const ok = isActive(d) || d.rest;
-      if (ok) { ex++; run++; longest = Math.max(longest, run); } else if (x !== t) run = 0;
+      if (d.fuckit) {} else if (ok) { ex++; run++; longest = Math.max(longest, run); } else if (x !== t) run = 0;
       if ((d.food && d.food.length) && netCal(d, x) <= DB.settings.calGoal) cal++;
       if (drinkCount(d) === 0) dry++;
     }
     let streak = 0;
     for (let x = t; x >= DB.settings.startDate; x = addDays(x, -1)) {
       const d = peekDay(x);
+      if (d.fuckit) continue;
       if (isActive(d) || d.rest) streak++;
       else if (x === t) continue;
       else break;
@@ -1103,16 +1110,17 @@
       const d = peekDay(x), isT = x === t, ws = weekStart(x);
       if (ws === x) wkPerfect = true;
       // exercise streak with 1 forgiven miss per Mon-Sun week
-      if (isActive(d) || d.rest) exRun++;
+      const fi = !!d.fuckit;
+      if (fi) {} else if (isActive(d) || d.rest) exRun++;
       else if (!isT) { if (missWeek !== ws) { missWeek = ws; exRun++; } else exRun = 0; }
       hit(exS, exRun, x);
       const logged = d.food && d.food.length;
       const onCal = logged && netCal(d, x) <= goal;
-      if (onCal) calRun++; else if (!isT) calRun = 0;
+      if (fi) {} else if (onCal) calRun++; else if (!isT) calRun = 0;
       hit(calS, calRun, x);
-      if (drinkCount(d) === 0 && (logged || isActive(d) || d.rest || (d.drinks && d.drinks.length === 0))) { if (!isT) dryRun++; } else if (drinkCount(d) > 0) dryRun = 0;
+      if (fi) {} else if (drinkCount(d) === 0 && (logged || isActive(d) || d.rest || (d.drinks && d.drinks.length === 0))) { if (!isT) dryRun++; } else if (drinkCount(d) > 0) dryRun = 0;
       hit(dryS, dryRun, x);
-      if (logged) logRun++; else if (!isT) logRun = 0;
+      if (fi) {} else if (logged) logRun++; else if (!isT) logRun = 0;
       hit(logS, logRun, x);
       if (d.workout && d.workout.done) { wo++; if (d.workout.type === "yoga") yo++; }
       hit(woA, wo, x); hit(yoA, yo, x);
@@ -1123,12 +1131,12 @@
       if ((parse(x).getDay() + 6) % 7 === 6 && !isT && wkPerfect && daysBetween(st, x) >= 6) pw++;
       hit(pwA, pw, x);
       const wo2 = waterOz(d); oz += wo2;
-      if (wo2 >= waterGoal()) { waRun++; waDays++; } else if (!isT) waRun = 0;
+      if (wo2 >= waterGoal()) { waRun++; waDays++; } else if (!isT && !fi) waRun = 0;
       hit(waS, waRun, x); hit(waD, waDays, x); hit(gal, Math.round((oz / 128) * 10) / 10, x);
-      if (d.supp) { spRun++; spDays++; } else if (!isT) spRun = 0;
+      if (d.supp) { spRun++; spDays++; } else if (!isT && !fi) spRun = 0;
       hit(spS, spRun, x); hit(spD, spDays, x);
       const sn = stepsOf(d); stTot += sn; stBest = Math.max(stBest, sn);
-      if (sn >= stepGoal()) stRun++; else if (!isT) stRun = 0;
+      if (sn >= stepGoal()) stRun++; else if (!isT && !fi) stRun = 0;
       hit(stS, stRun, x); hit(stB, stBest, x); hit(stT, stTot, x);
     }
     const ws = DB.weights.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -1189,12 +1197,13 @@
       supp: [["green", "Taken"], ["red", "Missed"]],
       steps: [["green", pctTxt(cs.g, fmtN(stepGoal()), "")], ["yellow", cs.y + "% or more"], ["red", "Under " + cs.y + "%"], ["gray", "None logged"]],
     }[S.calMode];
+    legend.push(["purple", FI_NAME]);
     h += '<div class="legend">' + legend.map(([c, l]) => '<span><i class="c-' + c + '"></i>' + esc(l) + "</span>").join("") + "</div>";
     if (COLOR_DEF[S.calMode]) h += '<button class="btn ghost colorsbtn" data-a="colors">🎨 Change what counts as green, yellow and red</button>';
     h += '<div class="months">';
     const t = today(), st = DB.settings.startDate;
     S.habitStart = Object.keys(DB.days).filter((k) => (S.calMode === "water" ? waterOz(DB.days[k]) > 0 : S.calMode === "steps" ? stepsOf(DB.days[k]) > 0 : DB.days[k].supp)).sort()[0] || t;
-    let counts = { green: 0, yellow: 0, red: 0, blue: 0, gray: 0 };
+    let counts = { green: 0, yellow: 0, red: 0, blue: 0, gray: 0, purple: 0 };
     const nowD = parse(t), stD = parse(st);
     let lastM = S.calYear < nowD.getFullYear() ? 11 : S.calYear === nowD.getFullYear() ? nowD.getMonth() : -1;
     let firstM = S.calYear > stD.getFullYear() ? 0 : S.calYear === stD.getFullYear() ? stD.getMonth() : 12;
@@ -1232,6 +1241,7 @@
   function dayColor(ds, t, st) {
     if (ds < st || ds > t) return "none";
     const d = peekDay(ds);
+    if (d.fuckit) return "purple";
     if (S.calMode === "exercise") {
       const c = colorCfg("exercise");
       if (c.by === "done") {
@@ -1879,6 +1889,7 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
+      case "fuckit": { const dd = day(S.date); dd.fuckit = !dd.fuckit; save(); render(); toast(dd.fuckit ? "🍕 " + FI_NAME + " logged. Purple on the calendar, streaks paused." : FI_NAME + " removed"); break; }
       case "colors": colorsModal(); break;
       case "colorsReset": { const all = DB.settings.colors || {}; delete all[S.calMode]; DB.settings.colors = all; save(); closeModal(); render(); toast("Colors reset"); break; }
       case "colorsSave": {

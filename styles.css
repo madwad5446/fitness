@@ -307,3 +307,11 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .colorsbtn { width: 100%; margin: 4px 0 10px; font-size: 14px; }
 .exform2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .exform2 .field input { min-width: 0; width: 100%; box-sizing: border-box; }
+
+/* v31: off day (purple) */
+.c-purple { background: linear-gradient(135deg, #7e22ce, #c084fc) !important; color: #fff; }
+.fiBtn { background: #faf5ff; color: #6b21a8; border: 1px dashed #c084fc; font-weight: 800; margin: 0 0 10px; }
+.fiCard.on { background: linear-gradient(135deg, #7e22ce, #a855f7); color: #fff; border: 0; }
+.fiCard .fiT { font-size: 20px; font-weight: 900; }
+.fiCard .small { color: #f3e8ff; }
+.fiCard .btn.ghost { background: rgba(255,255,255,.18); color: #fff; border-color: rgba(255,255,255,.5); flex: none; }
