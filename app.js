@@ -129,11 +129,13 @@
           water: waterOz(d), waterGoal: waterGoal(), supp: !!d.supp,
           exTitle: d.fuckit ? "🍕 " + FI_NAME : plan.type === "rest" ? (d.rest ? "Rest day ✓" : "Rest day") : plan.title.replace(/:.*/, ""),
           exDone: isActive(d), exCal: burned(d, t), exPct: tot ? Math.round((done / tot) * 100) : 0,
+          fuckit: !!d.fuckit, rest: !!d.rest, planRest: plan.type === "rest", plan: plan.type === "rest" ? "" : plan.title,
         }));
         const lw = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
         MS.setProfile(heightIn(), lw ? Math.round(lw.lb) : 0);
         MS.setStepGoal(stepGoal());
         if (DB.settings.widget) MS.setWidgetConfig(JSON.stringify(DB.settings.widget));
+        if (MS.setReminders) MS.setReminders(JSON.stringify(remindCfg()));
       } catch (e) {}
     }, 250);
   }
@@ -459,6 +461,21 @@
 
   const W_ITEMS = [["steps", "👟 Steps"], ["cal", "🍽 Calories"], ["pro", "🥩 Protein"], ["water", "💧 Water"], ["supp", "💊 Supplements"], ["ex", "💪 Exercise"], ["buttons", "Quick buttons (+8 oz water, supplements taken)"]];
   function widgetCfg() { const d = { steps: true, cal: true, pro: false, water: true, supp: true, ex: true, buttons: true }; return Object.assign(d, DB.settings.widget || {}); }
+  function fmtTime(hm) { const [h, m] = hm.split(":").map(Number); return ((h % 12) || 12) + ":" + String(m).padStart(2, "0") + (h < 12 ? " am" : " pm"); }
+  function remindCfg() { return Object.assign({ on: true, t1: "18:00", t2: "20:00", vit: true, t3: "18:30" }, DB.settings.remind || {}); }
+  function remindSettings() {
+    const r = remindCfg();
+    let h = '<div class="card"><h2>⏰ Reminders</h2>';
+    if (!MS) return h + '<p class="muted">Reminders come from the <a href="' + STEPS_APK + '" target="_blank" rel="noopener">Mader Steps Android app</a>, because a web page cannot send notifications on a schedule. Install it and open Fit Journey from its icon to turn them on.</p></div>';
+    if (!MS.setReminders) return h + '<p class="muted">Update Mader Steps to the latest version to get exercise reminders.</p></div>';
+    h += '<p class="muted">A notification at each time below, only if you have not exercised (or logged a walk) yet that day. No reminders on rest days or Fuck it days.</p>';
+    h += '<label class="switch"><input type="checkbox" id="rmOn"' + (r.on ? " checked" : "") + "> <span>Send exercise reminders</span></label>";
+    h += '<div class="row gap exform2"><label class="field">First reminder<input id="rmT1" type="time" value="' + r.t1 + '"></label><label class="field">Last call<input id="rmT2" type="time" value="' + r.t2 + '"></label></div>';
+    h += '<label class="switch"><input type="checkbox" id="rmVit"' + (r.vit ? " checked" : "") + "> <span>💊 Vitamin reminder</span></label>" +
+      '<div class="row gap exform2"><label class="field">Vitamin reminder time<input id="rmT3" type="time" value="' + r.t3 + '"></label></div>' +
+      '<p class="muted small">Only sent if supplements are not checked off yet that day.</p></div>';
+    return h;
+  }
   function widgetSettings() {
     const c = widgetCfg();
     let h = '<div class="card"><h2>📱 Home screen widget</h2>';
@@ -1286,6 +1303,7 @@
     h += '<div class="card"><h2>AI food estimates</h2><p class="muted">Describe any food and get calories and protein from Google Gemini\'s free tier. Needs internet and a free API key from aistudio.google.com (no credit card). The key stays on this phone and is never included in backups. Google may use free-tier requests to improve its products.</p>' +
       '<label class="field">Gemini API key<input id="sKey" type="password" autocomplete="off" placeholder="AIza..." value="' + esc(k) + '"></label>' +
       '<div class="row gap"><button class="btn" data-a="saveAIKey">Save key</button><button class="btn ghost" data-a="testAIKey">Test</button></div><p class="muted" id="keyStatus">' + (k ? "A key is saved." : "No key saved.") + "</p></div>";
+    h += remindSettings();
     h += widgetSettings();
     h += '<div class="card"><h2>Backup and transfer</h2><p class="muted">Your data is stored on this phone and survives closing the app and rebooting. Back up every couple of weeks, and before switching phones. On a new phone, install the app and tap Restore.</p>' +
       '<p>Last backup: <b>' + (s.lastBackup ? esc(fmtDate(s.lastBackup.slice(0, 10))) : "never") + "</b></p>" +
@@ -2021,6 +2039,12 @@
     if (["exSets", "exReps", "exSecs", "exEach"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); }
     if (e.target.classList && e.target.classList.contains("wcfg")) { const c = widgetCfg(); c[e.target.dataset.k] = e.target.checked; DB.settings.widget = c; save(); toast("Widget updated"); }
     if (e.target.id === "coBy") { const c = colorCfg("exercise"); c.by = e.target.value; if (EX_DEF[c.by] && (!DB.settings.colors || !DB.settings.colors.exercise || DB.settings.colors.exercise.by !== c.by)) Object.assign(c, EX_DEF[c.by]); DB.settings.colors = Object.assign({}, DB.settings.colors || {}, { exercise: c }); colorsModal(); }
+    if (["rmOn", "rmT1", "rmT2", "rmVit", "rmT3"].includes(e.target.id)) {
+      DB.settings.remind = { on: $("#rmOn").checked, t1: $("#rmT1").value || "18:00", t2: $("#rmT2").value || "20:00", vit: $("#rmVit").checked, t3: $("#rmT3").value || "18:30" };
+      save();
+      const r = DB.settings.remind;
+      toast(/rmVit|rmT3/.test(e.target.id) ? (r.vit ? "Vitamin reminder at " + fmtTime(r.t3) : "Vitamin reminder off") : r.on ? "Exercise reminders at " + fmtTime(r.t1) + " and " + fmtTime(r.t2) : "Exercise reminders off");
+    }
     if (e.target.id === "planDiet") { S.rf.diet = e.target.value; S.planShuffle = 0; planModal(); }
     if (e.target.id === "pantryDiet") { S.rf.diet = e.target.value; pantryModal(); }
     if (e.target.id === "photoIn" && e.target.files[0]) { photoEstimate(e.target.files[0]); e.target.value = ""; }
