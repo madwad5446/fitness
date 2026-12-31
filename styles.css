@@ -322,3 +322,15 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 @keyframes swl { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
 @keyframes swr { from { transform: translateX(-40px); opacity: .4; } to { transform: none; opacity: 1; } }
 #main { touch-action: pan-y pinch-zoom; }
+
+/* v34: notifications */
+.nlist.off { opacity: .45; }
+.nrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.nrow input[type=checkbox] { width: 22px; height: 22px; flex: none; accent-color: #0f766e; }
+.nrow .nbody { flex: 1; min-width: 0; }
+.nrow .nbody .exn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nrow .nedit { flex: none; padding: 6px 10px; }
+.daychips { display: flex; gap: 6px; margin: 6px 0 12px; }
+.daychip { flex: 1; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: #fff; font-weight: 800; color: var(--muted); }
+.daychip.on { background: #0f766e; color: #fff; border-color: #0f766e; }
+#neMsg { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }

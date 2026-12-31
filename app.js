@@ -130,12 +130,14 @@
           exTitle: d.fuckit ? "🍕 " + FI_NAME : plan.type === "rest" ? (d.rest ? "Rest day ✓" : "Rest day") : plan.title.replace(/:.*/, ""),
           exDone: isActive(d), exCal: burned(d, t), exPct: tot ? Math.round((done / tot) * 100) : 0,
           fuckit: !!d.fuckit, rest: !!d.rest, planRest: plan.type === "rest", plan: plan.type === "rest" ? "" : plan.title,
+          weighed: DB.weights.some((x) => x.date === t),
         }));
         const lw = DB.weights.slice().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
         MS.setProfile(heightIn(), lw ? Math.round(lw.lb) : 0);
         MS.setStepGoal(stepGoal());
         if (DB.settings.widget) MS.setWidgetConfig(JSON.stringify(DB.settings.widget));
-        if (MS.setReminders) MS.setReminders(JSON.stringify(remindCfg()));
+        if (MS.setNotifications) MS.setNotifications(JSON.stringify(notifCfg()));
+        else if (MS.setReminders) MS.setReminders(JSON.stringify(remindCfg()));
       } catch (e) {}
     }, 250);
   }
@@ -463,18 +465,82 @@
   function widgetCfg() { const d = { steps: true, cal: true, pro: false, water: true, supp: true, ex: true, buttons: true }; return Object.assign(d, DB.settings.widget || {}); }
   function fmtTime(hm) { const [h, m] = hm.split(":").map(Number); return ((h % 12) || 12) + ":" + String(m).padStart(2, "0") + (h < 12 ? " am" : " pm"); }
   function remindCfg() { return Object.assign({ on: true, t1: "18:00", t2: "20:00", vit: true, t3: "18:30" }, DB.settings.remind || {}); }
-  function remindSettings() {
+  // ---------- notifications (sent by the Mader Steps app) ----------
+  const N_TOPICS = {
+    exercise: { icon: "💪", label: "Exercise", cond: "only if you have not exercised or logged a walk (skipped on rest days and Fuck it days)", title: "Time to exercise 💪", msg: "You haven't exercised yet today. Today's plan: {plan}. A walk counts too." },
+    vitamins: { icon: "💊", label: "Vitamins", cond: "only if supplements are not checked off", title: "Vitamin time 💊", msg: "Remember to take your vitamins today. Tap here and check them off once you do." },
+    water: { icon: "💧", label: "Water", cond: "only if you are under your water goal", title: "Drink some water 💧", msg: "You've had {water} so far. {waterLeft} to go today." },
+    steps: { icon: "👟", label: "Steps", cond: "only if you are under your step goal", title: "Get your steps in 👟", msg: "You're at {steps} steps. {stepsLeft} more to reach your goal." },
+    food: { icon: "🍽", label: "Log food", cond: "only if nothing is logged yet today", title: "Log your food 🍽", msg: "Nothing logged yet today. Take a minute to add your meals." },
+    weighin: { icon: "⚖️", label: "Weigh-in", cond: "only if you have not weighed in today", title: "Weigh-in time ⚖️", msg: "Step on the scale and log your weight in Fit Journey." },
+    always: { icon: "🔔", label: "Custom", cond: "always sends", title: "Fit Journey", msg: "Your reminder." },
+  };
+  const DAYS7 = ["S", "M", "T", "W", "T", "F", "S"], DAYN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const allDays = () => [true, true, true, true, true, true, true];
+  function nItem(id, on, topic, time, days) { const t = N_TOPICS[topic]; return { id, on, topic, title: t.title, msg: t.msg, time, days: days || allDays() }; }
+  function notifDefaults() {
     const r = remindCfg();
-    let h = '<div class="card"><h2>⏰ Reminders</h2>';
-    if (!MS) return h + '<p class="muted">Reminders come from the <a href="' + STEPS_APK + '" target="_blank" rel="noopener">Mader Steps Android app</a>, because a web page cannot send notifications on a schedule. Install it and open Fit Journey from its icon to turn them on.</p></div>';
-    if (!MS.setReminders) return h + '<p class="muted">Update Mader Steps to the latest version to get exercise reminders.</p></div>';
-    h += '<p class="muted">A notification at each time below, only if you have not exercised (or logged a walk) yet that day. No reminders on rest days or Fuck it days.</p>';
-    h += '<label class="switch"><input type="checkbox" id="rmOn"' + (r.on ? " checked" : "") + "> <span>Send exercise reminders</span></label>";
-    h += '<div class="row gap exform2"><label class="field">First reminder<input id="rmT1" type="time" value="' + r.t1 + '"></label><label class="field">Last call<input id="rmT2" type="time" value="' + r.t2 + '"></label></div>';
-    h += '<label class="switch"><input type="checkbox" id="rmVit"' + (r.vit ? " checked" : "") + "> <span>💊 Vitamin reminder</span></label>" +
-      '<div class="row gap exform2"><label class="field">Vitamin reminder time<input id="rmT3" type="time" value="' + r.t3 + '"></label></div>' +
-      '<p class="muted small">Only sent if supplements are not checked off yet that day.</p></div>';
+    return { on: true, list: [
+      nItem("ex1", r.on, "exercise", r.t1),
+      nItem("vit1", r.vit, "vitamins", r.t3),
+      Object.assign(nItem("ex2", r.on, "exercise", r.t2), { title: "Not much time left ⏰", msg: "There's not much time left to exercise today, so you'd better get started now." }),
+      nItem("wat1", false, "water", "14:00"),
+      nItem("stp1", false, "steps", "19:00"),
+      nItem("food1", false, "food", "20:30"),
+      nItem("wt1", false, "weighin", "07:00", [false, true, false, false, false, false, false]),
+    ] };
+  }
+  function notifCfg() { if (!DB.settings.notifs || !Array.isArray(DB.settings.notifs.list)) DB.settings.notifs = notifDefaults(); return DB.settings.notifs; }
+  function daysText(d) {
+    const n = d.filter(Boolean).length;
+    if (n === 7) return "Every day";
+    if (n === 0) return "No days";
+    if (n === 5 && !d[0] && !d[6]) return "Weekdays";
+    if (n === 2 && d[0] && d[6]) return "Weekends";
+    return d.map((x, i) => (x ? DAYN[i] : "")).filter(Boolean).join(", ");
+  }
+  function remindSettings() {
+    let h = '<div class="card"><h2>🔔 Notifications</h2>';
+    if (!MS) return h + '<p class="muted">Notifications come from the <a href="' + STEPS_APK + '" target="_blank" rel="noopener">Mader Steps Android app</a>, because a web page cannot send notifications on a schedule. Install it and open Fit Journey from its icon to set them up.</p></div>';
+    if (!MS.setNotifications) return h + '<p class="muted">Update Mader Steps to the latest version to set up notifications here.</p></div>';
+    const c = notifCfg();
+    if (MS.notificationsAllowed && !MS.notificationsAllowed()) h += '<div class="dietnote">Notifications are turned off for Mader Steps in your phone settings. Turn them on in Settings → Apps → Mader Steps → Notifications.</div>';
+    h += '<label class="switch"><input type="checkbox" id="nAll"' + (c.on ? " checked" : "") + "> <span><b>All notifications</b></span></label>";
+    h += '<div class="nlist' + (c.on ? "" : " off") + '">';
+    c.list.forEach((n, i) => {
+      const t = N_TOPICS[n.topic] || N_TOPICS.always;
+      h += '<div class="nrow"><input type="checkbox" class="nOn" data-i="' + i + '"' + (n.on ? " checked" : "") + ' aria-label="On">' +
+        '<div class="nbody tap" data-a="nEdit" data-v="' + i + '"><div class="exn">' + t.icon + " " + esc(n.title) + '</div><div class="muted small">' + fmtTime(n.time) + " · " + daysText(n.days) + " · " + esc(t.label) + "</div></div>" +
+        '<button class="btn ghost nedit" data-a="nEdit" data-v="' + i + '">Edit</button></div>';
+    });
+    h += "</div>";
+    h += '<div class="row gap"><button class="btn" data-a="nAdd"' + (c.list.length >= 24 ? " disabled" : "") + '>+ Add notification</button><button class="btn ghost" data-a="nReset">Reset to defaults</button></div>';
+    h += '<p class="muted small">Android may deliver a notification a few minutes late while the phone is idle.</p></div>';
     return h;
+  }
+  function nEditModal(i) {
+    const c = notifCfg(), isNew = i < 0;
+    const n = isNew ? nItem("n" + Date.now().toString(36), true, "always", "12:00") : JSON.parse(JSON.stringify(c.list[i]));
+    MCTX = { kind: "notif", i, n };
+    const t = N_TOPICS[n.topic] || N_TOPICS.always;
+    let h = "<h2>" + (isNew ? "New notification" : "Edit notification") + "</h2>" +
+      '<label class="field">Topic<select id="neTopic" class="psel">' + Object.keys(N_TOPICS).map((k) => '<option value="' + k + '"' + (k === n.topic ? " selected" : "") + ">" + N_TOPICS[k].icon + " " + N_TOPICS[k].label + "</option>").join("") + "</select></label>" +
+      '<div class="muted small" id="neCond">Sends ' + esc(t.cond) + ".</div>" +
+      '<label class="field">Title<input id="neTitle" maxlength="60" value="' + esc(n.title) + '"></label>' +
+      '<label class="field">Message<textarea id="neMsg" rows="3" maxlength="240">' + esc(n.msg) + "</textarea></label>" +
+      '<div class="muted small">You can include {plan}, {steps}, {stepsLeft}, {water} or {waterLeft} and they fill in when the notification is sent.</div>' +
+      '<label class="field">Time<input id="neTime" type="time" value="' + n.time + '"></label>' +
+      '<div class="label">Days</div><div class="daychips">' + DAYS7.map((d, k) => '<button class="daychip' + (n.days[k] ? " on" : "") + '" data-a="neDay" data-v="' + k + '" aria-label="' + DAYN[k] + '">' + d + "</button>").join("") + "</div>" +
+      '<button class="btn wide green" data-a="neSave">Save</button>' +
+      '<button class="btn wide ghost" data-a="neTest">Send a test now</button>' +
+      (isNew ? "" : '<button class="btn wide ghost danger" data-a="neDel">Delete this notification</button>');
+    openModal(h);
+  }
+  function readNotifForm() {
+    const n = MCTX.n;
+    n.topic = $("#neTopic").value; n.title = $("#neTitle").value.trim() || N_TOPICS[n.topic].title;
+    n.msg = $("#neMsg").value.trim() || N_TOPICS[n.topic].msg; n.time = $("#neTime").value || "12:00";
+    return n;
   }
   function widgetSettings() {
     const c = widgetCfg();
@@ -1930,6 +1996,18 @@
       }
       case "rMore": S.rShow += 40; render(); break;
       case "mealPlan": planModal(); break;
+      case "nEdit": nEditModal(+v); break;
+      case "nAdd": nEditModal(-1); break;
+      case "nReset": DB.settings.notifs = null; DB.settings.remind = null; notifCfg(); save(); render(); toast("Notifications reset to defaults"); break;
+      case "neDay": { const k = +v; MCTX.n.days[k] = !MCTX.n.days[k]; el.classList.toggle("on", MCTX.n.days[k]); break; }
+      case "neSave": {
+        const n = readNotifForm(), c = notifCfg();
+        if (!n.days.some(Boolean)) { toast("Pick at least one day"); break; }
+        if (MCTX.i < 0) c.list.push(n); else c.list[MCTX.i] = n;
+        save(); closeModal(); render(); toast("Saved: " + fmtTime(n.time) + " · " + daysText(n.days)); break;
+      }
+      case "neTest": { const n = readNotifForm(); if (MS && MS.testNotification) { MS.testNotification(JSON.stringify(n)); toast("Test sent. Check your notifications."); } break; }
+      case "neDel": { const c = notifCfg(); const n = c.list.splice(MCTX.i, 1)[0]; save(); closeModal(); render(); toast("Deleted: " + n.title); break; }
       case "fuckit": { const dd = day(S.date); dd.fuckit = !dd.fuckit; save(); render(); toast(dd.fuckit ? "🍕 " + FI_NAME + " logged. Purple on the calendar, streaks paused." : FI_NAME + " removed"); break; }
       case "colors": colorsModal(); break;
       case "colorsReset": { const all = DB.settings.colors || {}; delete all[S.calMode]; DB.settings.colors = all; save(); closeModal(); render(); toast("Colors reset"); break; }
@@ -2062,6 +2140,14 @@
     if (["exSets", "exReps", "exSecs", "exEach"].includes(e.target.id)) { if (e.target.id === "exSecs" && e.target.value) $("#exReps").value = ""; if (e.target.id === "exReps" && e.target.value) $("#exSecs").value = ""; updateExPrev(); }
     if (e.target.classList && e.target.classList.contains("wcfg")) { const c = widgetCfg(); c[e.target.dataset.k] = e.target.checked; DB.settings.widget = c; save(); toast("Widget updated"); }
     if (e.target.id === "coBy") { const c = colorCfg("exercise"); c.by = e.target.value; if (EX_DEF[c.by] && (!DB.settings.colors || !DB.settings.colors.exercise || DB.settings.colors.exercise.by !== c.by)) Object.assign(c, EX_DEF[c.by]); DB.settings.colors = Object.assign({}, DB.settings.colors || {}, { exercise: c }); colorsModal(); }
+    if (e.target.id === "nAll") { notifCfg().on = e.target.checked; save(); render(); toast(e.target.checked ? "Notifications on" : "All notifications off"); }
+    if (e.target.classList && e.target.classList.contains("nOn")) { const n = notifCfg().list[+e.target.dataset.i]; n.on = e.target.checked; save(); toast((n.on ? "On: " : "Off: ") + n.title); }
+    if (e.target.id === "neTopic") {
+      const n = MCTX.n, old = N_TOPICS[n.topic], nt = N_TOPICS[e.target.value];
+      if (!$("#neTitle").value.trim() || $("#neTitle").value === old.title) $("#neTitle").value = nt.title;
+      if (!$("#neMsg").value.trim() || $("#neMsg").value === old.msg) $("#neMsg").value = nt.msg;
+      n.topic = e.target.value; $("#neCond").textContent = "Sends " + nt.cond + ".";
+    }
     if (["rmOn", "rmT1", "rmT2", "rmVit", "rmT3"].includes(e.target.id)) {
       DB.settings.remind = { on: $("#rmOn").checked, t1: $("#rmT1").value || "18:00", t2: $("#rmT2").value || "20:00", vit: $("#rmVit").checked, t3: $("#rmT3").value || "18:30" };
       save();
