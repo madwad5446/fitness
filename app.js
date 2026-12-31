@@ -1196,9 +1196,10 @@
     return h;
   }
 
+  const CAL_MODES = [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["steps", "👟 Steps"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]];
   function viewCalendar() {
     let h = header("Tracker", false);
-    h += '<div class="seg seg6">' + [["exercise", "Exercise"], ["calories", "Calories"], ["drinks", "Alcohol"], ["water", "💧 Water"], ["steps", "👟 Steps"], ["supp", "💊 Vitamins"], ["awards", "🏆 Awards"]].map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
+    h += '<div class="seg seg6">' + CAL_MODES.map(([k, l]) => '<button class="' + (S.calMode === k ? "on" : "") + '" data-a="calMode" data-v="' + k + '">' + l + "</button>").join("") + "</div>";
     if (S.calMode === "awards") return h + viewAwards();
     h += '<div class="yearnav"><button data-a="year" data-v="-1">‹</button><b>' + S.calYear + '</b><button data-a="year" data-v="1">›</button></div>';
     const ce = colorCfg("exercise"), cc = colorCfg("calories"), cd = colorCfg("drinks"), cw = colorCfg("water"), cs = colorCfg("steps");
@@ -1250,7 +1251,7 @@
         : S.calMode === "water" ? stat(counts.green, "goal met") + stat(counts.yellow, "half or more") + stat(counts.red + counts.gray, "under half")
         : S.calMode === "supp" ? stat(counts.green, "days taken") + stat(counts.red, "days missed") + stat(counts.green + counts.red ? Math.round((counts.green / (counts.green + counts.red)) * 100) + "%" : "-", "consistency")
         : stat(counts.green, "green") + stat(counts.yellow, "yellow") + stat(counts.red, "red")) + "</div></div>";
-    h += '<p class="muted center">Tap any day to open and edit it.</p>';
+    h += '<p class="muted center">Tap any day to open and edit it. Swipe left or right to switch calendars.</p>';
     return h;
   }
   const stat = (n, l) => "<div><b>" + n + "</b><span>" + l + "</span></div>";
@@ -1749,6 +1750,28 @@
     checkAwards(!render._booted); render._booted = true;
     document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.tab));
   }
+
+  // ---------- swipe between Tracker calendars ----------
+  let swX = null, swY = 0, swT = 0;
+  document.addEventListener("touchstart", (e) => {
+    swX = null;
+    if (S.tab !== "calendar" || e.touches.length !== 1 || e.target.closest("#modal, input, select, textarea")) return;
+    if ($("#modal").classList.contains("show")) return;
+    swX = e.touches[0].clientX; swY = e.touches[0].clientY; swT = Date.now();
+  }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (swX === null) return;
+    const t = e.changedTouches[0], dx = t.clientX - swX, dy = t.clientY - swY;
+    swX = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - swT > 800) return;
+    const i = CAL_MODES.findIndex((m) => m[0] === S.calMode), n = i + (dx < 0 ? 1 : -1);
+    if (n < 0 || n >= CAL_MODES.length) return;
+    S.calMode = CAL_MODES[n][0];
+    render();
+    const m = $("#main");
+    m.classList.remove("swl", "swr"); void m.offsetWidth; m.classList.add(dx < 0 ? "swl" : "swr");
+    setTimeout(() => m.classList.remove("swl", "swr"), 300);
+  }, { passive: true });
 
   // ---------- events ----------
   document.addEventListener("click", (e) => {

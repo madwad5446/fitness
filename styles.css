@@ -315,3 +315,10 @@ nav button.on span { background: #d1fae5; border-radius: 12px; padding: 0 12px; 
 .fiCard .fiT { font-size: 20px; font-weight: 900; }
 .fiCard .small { color: #f3e8ff; }
 .fiCard .btn.ghost { background: rgba(255,255,255,.18); color: #fff; border-color: rgba(255,255,255,.5); flex: none; }
+
+/* v35: swipe between Tracker calendars */
+#main.swl { animation: swl .25s ease-out; }
+#main.swr { animation: swr .25s ease-out; }
+@keyframes swl { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes swr { from { transform: translateX(-40px); opacity: .4; } to { transform: none; opacity: 1; } }
+#main { touch-action: pan-y pinch-zoom; }
